@@ -1,6 +1,11 @@
-
 import type { NextFunction, Request, Response } from "express";
 import { prisma } from "../db.js";
+
+export type OrganizationRoleType =
+  | "OWNER"
+  | "ADMIN"
+  | "SECURITY_ANALYST"
+  | "VIEWER";
 
 export async function requireOrganization(
   req: Request,
@@ -61,20 +66,22 @@ export async function requireOrganization(
   }
 }
 
-export function requireOrganizationAdmin(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): void {
-  if (
-    req.organizationRole !== "OWNER" &&
-    req.organizationRole !== "ADMIN"
-  ) {
-    res.status(403).json({
-      error: "Organization administrator permissions required.",
-    });
-    return;
-  }
+export function requireOrganizationRole(
+  ...allowedRoles: OrganizationRoleType[]
+) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.organizationRole || !allowedRoles.includes(req.organizationRole)) {
+      res.status(403).json({
+        error: "Insufficient organization permissions for this action.",
+      });
+      return;
+    }
 
-  next();
+    next();
+  };
 }
+
+export const requireOrganizationAdmin = requireOrganizationRole(
+  "OWNER",
+  "ADMIN"
+);
