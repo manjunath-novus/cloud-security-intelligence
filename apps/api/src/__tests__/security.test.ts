@@ -1,14 +1,28 @@
-
+import cookieParser from "cookie-parser";
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const VALID_TOKEN = "a".repeat(64);
+const USER_ID = "11111111-1111-4111-8111-111111111111";
+const ORG_ID = "22222222-2222-4222-8222-222222222222";
+
 const { prismaMock, scanCloudAccountMock } = vi.hoisted(() => ({
   prismaMock: {
+    session: {
+      findUnique: vi.fn(),
+    },
+    organizationMembership: {
+      findUnique: vi.fn(),
+    },
+    cloudAccount: {
+      findFirst: vi.fn(),
+    },
     securityFinding: {
       findMany: vi.fn(),
       count: vi.fn(),
       findUnique: vi.fn(),
+      findFirst: vi.fn(),
       updateMany: vi.fn(),
     },
     securityFindingEvent: {
@@ -32,29 +46,96 @@ import securityRouter from "../routes/security.js";
 
 const app = express();
 app.use(express.json());
+app.use(cookieParser());
 app.use("/api/security", securityRouter);
+
+function authHeaders(role: "OWNER" | "ADMIN" | "SECURITY_ANALYST" | "VIEWER" = "SECURITY_ANALYST") {
+  prismaMock.organizationMembership.findUnique.mockResolvedValue({
+    userId: USER_ID,
+    organizationId: ORG_ID,
+    role,
+    organization: {
+      id: ORG_ID,
+      status: "ACTIVE",
+    },
+  });
+
+  return {
+    Cookie: `session=${VALID_TOKEN}`,
+    "X-Organization-Id": ORG_ID,
+  };
+}
 
 describe("Security Findings API", () => {
   beforeEach(() => {
-  vi.clearAllMocks();
+    vi.clearAllMocks();
 
-  prismaMock.securityFinding.findMany.mockResolvedValue([]);
-  prismaMock.securityFinding.count.mockResolvedValue(0);
-  prismaMock.securityFinding.findUnique.mockResolvedValue(null);
-  prismaMock.securityFinding.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.session.findUnique.mockResolvedValue({
+      id: "session-1",
+      userId: USER_ID,
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: {
+        id: USER_ID,
+        email: "analyst@example.com",
+        status: "ACTIVE",
+      },
+    });
 
-  prismaMock.securityFindingEvent.create.mockResolvedValue({});
-  prismaMock.securityFindingEvent.findMany.mockResolvedValue([]);
+    prismaMock.organizationMembership.findUnique.mockResolvedValue({
+      userId: USER_ID,
+      organizationId: ORG_ID,
+      role: "SECURITY_ANALYST",
+      organization: {
+        id: ORG_ID,
+        status: "ACTIVE",
+      },
+    });
 
-  prismaMock.$transaction.mockImplementation(
-    async (callback: (transaction: typeof prismaMock) => Promise<unknown>) =>
-      callback(prismaMock)
-  );
-});
+    prismaMock.cloudAccount.findFirst.mockResolvedValue({ id: "account-1" });
+    prismaMock.securityFinding.findMany.mockResolvedValue([]);
+    prismaMock.securityFinding.count.mockResolvedValue(0);
+    prismaMock.securityFinding.findUnique.mockResolvedValue(null);
+    prismaMock.securityFinding.findFirst.mockResolvedValue(null);
+    prismaMock.securityFinding.updateMany.mockResolvedValue({ count: 1 });
+
+    prismaMock.securityFindingEvent.create.mockResolvedValue({});
+    prismaMock.securityFindingEvent.findMany.mockResolvedValue([]);
+
+    prismaMock.$transaction.mockImplementation(
+      async (callback: (transaction: typeof prismaMock) => Promise<unknown>) =>
+        callback(prismaMock)
+    );
+  });
+
+  it("should reject unauthenticated requests with 401", async () => {
+    await request(app)
+      .get("/api/security/findings")
+      .expect(401);
+  });
+
+  it("should reject requests missing X-Organization-Id with 400", async () => {
+    await request(app)
+      .get("/api/security/findings")
+      .set("Cookie", `session=${VALID_TOKEN}`)
+      .expect(400);
+  });
+
+  it("should forbid VIEWER role from acknowledging findings", async () => {
+    const id = "7f2f0d56-548c-4ff9-a093-263d22c74afd";
+
+    await request(app)
+      .patch(`/api/security/findings/${id}/acknowledge`)
+      .set(authHeaders("VIEWER"))
+      .expect(403);
+
+    expect(prismaMock.securityFinding.updateMany).not.toHaveBeenCalled();
+  });
 
   it("should retrieve all findings with default pagination", async () => {
     const response = await request(app)
       .get("/api/security/findings")
+      .set(authHeaders())
       .expect(200);
 
     expect(response.body).toMatchObject({
@@ -81,6 +162,7 @@ describe("Security Findings API", () => {
   it("should filter findings by severity and status", async () => {
     await request(app)
       .get("/api/security/findings?severity=CRITICAL&status=OPEN")
+      .set(authHeaders())
       .expect(200);
 
     const query = prismaMock.securityFinding.findMany.mock.calls[0][0];
@@ -98,42 +180,42 @@ describe("Security Findings API", () => {
     const accountId = "7f2f0d56-548c-4ff9-a093-263d22c74afd";
 
     await request(app)
-      .get(
-        `/api/security/findings?cloudAccountId=${accountId}&provider=AZURE`
-      )
+      .get(`/api/security/findings?cloudAccountId=${accountId}&provider=AZURE`)
+      .set(authHeaders())
       .expect(200);
 
     const query = prismaMock.securityFinding.findMany.mock.calls[0][0];
 
     expect(query.where.AND).toContainEqual({
-  OR: expect.arrayContaining([
-    {
-      cloudResource: {
-        is: {
-          cloudAccountId: accountId,
-          provider: "AZURE",
+      OR: expect.arrayContaining([
+        {
+          cloudResource: {
+            is: expect.objectContaining({
+              cloudAccountId: accountId,
+              provider: "AZURE",
+            }),
+          },
         },
-      },
-    },
-  ]),
-});
+      ]),
+    });
   });
 
   it("should filter findings by resource type", async () => {
     await request(app)
       .get("/api/security/findings?resourceType=STORAGE_ACCOUNT")
+      .set(authHeaders())
       .expect(200);
 
     const query = prismaMock.securityFinding.findMany.mock.calls[0][0];
 
     expect(query.where.AND).toContainEqual({
       cloudResource: {
-        is: {
+        is: expect.objectContaining({
           resourceType: {
             equals: "STORAGE_ACCOUNT",
             mode: "insensitive",
           },
-        },
+        }),
       },
     });
   });
@@ -141,36 +223,37 @@ describe("Security Findings API", () => {
   it("should search finding titles, descriptions, and resource names", async () => {
     await request(app)
       .get("/api/security/findings?search=SSH")
+      .set(authHeaders())
       .expect(200);
 
     const query = prismaMock.securityFinding.findMany.mock.calls[0][0];
 
     expect(query.where.AND).toContainEqual({
-  OR: expect.arrayContaining([
-    {
-      title: {
-        contains: "SSH",
-        mode: "insensitive",
-      },
-    },
-    {
-      description: {
-        contains: "SSH",
-        mode: "insensitive",
-      },
-    },
-    {
-      cloudResource: {
-        is: {
-          name: {
+      OR: expect.arrayContaining([
+        {
+          title: {
             contains: "SSH",
             mode: "insensitive",
           },
         },
-      },
-    },
-  ]),
-});
+        {
+          description: {
+            contains: "SSH",
+            mode: "insensitive",
+          },
+        },
+        {
+          cloudResource: {
+            is: {
+              name: {
+                contains: "SSH",
+                mode: "insensitive",
+              },
+            },
+          },
+        },
+      ]),
+    });
   });
 
   it("should apply pagination correctly", async () => {
@@ -178,6 +261,7 @@ describe("Security Findings API", () => {
 
     const response = await request(app)
       .get("/api/security/findings?page=2&limit=10")
+      .set(authHeaders())
       .expect(200);
 
     expect(prismaMock.securityFinding.findMany).toHaveBeenCalledWith(
@@ -198,6 +282,7 @@ describe("Security Findings API", () => {
   it("should reject invalid severity values", async () => {
     const response = await request(app)
       .get("/api/security/findings?severity=URGENT")
+      .set(authHeaders())
       .expect(400);
 
     expect(response.body.message).toBe(
@@ -210,6 +295,7 @@ describe("Security Findings API", () => {
   it("should reject invalid pagination values", async () => {
     await request(app)
       .get("/api/security/findings?page=0&limit=200")
+      .set(authHeaders())
       .expect(400);
 
     expect(prismaMock.securityFinding.findMany).not.toHaveBeenCalled();
@@ -222,33 +308,30 @@ describe("Security Findings API", () => {
 
     const response = await request(app)
       .get("/api/security/findings")
+      .set(authHeaders())
       .expect(500);
 
     expect(response.body.message).toBe(
       "Unable to retrieve security findings."
     );
   });
-    it("should acknowledge an OPEN finding and create an audit event", async () => {
+
+  it("should acknowledge an OPEN finding and create an audit event", async () => {
     const finding = {
       id: "7f2f0d56-548c-4ff9-a093-263d22c74afd",
       status: "ACKNOWLEDGED",
     };
 
-    prismaMock.securityFinding.findUnique.mockResolvedValue({
+    prismaMock.securityFinding.findFirst.mockResolvedValue({
       id: finding.id,
       status: "OPEN",
     });
 
-    // The route reads the finding again after updating it.
-    prismaMock.securityFinding.findUnique
-      .mockResolvedValueOnce({
-        id: finding.id,
-        status: "OPEN",
-      })
-      .mockResolvedValueOnce(finding);
+    prismaMock.securityFinding.findUnique.mockResolvedValue(finding);
 
     const response = await request(app)
       .patch(`/api/security/findings/${finding.id}/acknowledge`)
+      .set(authHeaders())
       .expect(200);
 
     expect(response.body.finding.status).toBe("ACKNOWLEDGED");
@@ -271,6 +354,7 @@ describe("Security Findings API", () => {
         fromStatus: "OPEN",
         toStatus: "ACKNOWLEDGED",
         actorType: "USER",
+        actorUserId: USER_ID,
       }),
     });
   });
@@ -278,10 +362,11 @@ describe("Security Findings API", () => {
   it("should return 404 when acknowledging a missing finding", async () => {
     const id = "7f2f0d56-548c-4ff9-a093-263d22c74afd";
 
-    prismaMock.securityFinding.findUnique.mockResolvedValue(null);
+    prismaMock.securityFinding.findFirst.mockResolvedValue(null);
 
     const response = await request(app)
       .patch(`/api/security/findings/${id}/acknowledge`)
+      .set(authHeaders())
       .expect(404);
 
     expect(response.body.message).toBe("Security finding not found.");
@@ -291,13 +376,14 @@ describe("Security Findings API", () => {
   it("should reject acknowledging a finding that is not OPEN", async () => {
     const id = "7f2f0d56-548c-4ff9-a093-263d22c74afd";
 
-    prismaMock.securityFinding.findUnique.mockResolvedValue({
+    prismaMock.securityFinding.findFirst.mockResolvedValue({
       id,
       status: "RESOLVED",
     });
 
     const response = await request(app)
       .patch(`/api/security/findings/${id}/acknowledge`)
+      .set(authHeaders())
       .expect(409);
 
     expect(response.body.message).toContain("RESOLVED");
@@ -308,19 +394,20 @@ describe("Security Findings API", () => {
     const id = "7f2f0d56-548c-4ff9-a093-263d22c74afd";
     const resolutionNote = "Removed public SSH access from the network rule.";
 
-    prismaMock.securityFinding.findUnique
-      .mockResolvedValueOnce({
-        id,
-        status: "OPEN",
-      })
-      .mockResolvedValueOnce({
-        id,
-        status: "RESOLVED",
-        resolutionNote,
-      });
+    prismaMock.securityFinding.findFirst.mockResolvedValue({
+      id,
+      status: "OPEN",
+    });
+
+    prismaMock.securityFinding.findUnique.mockResolvedValue({
+      id,
+      status: "RESOLVED",
+      resolutionNote,
+    });
 
     const response = await request(app)
       .patch(`/api/security/findings/${id}/resolve`)
+      .set(authHeaders())
       .send({ resolutionNote })
       .expect(200);
 
@@ -346,6 +433,7 @@ describe("Security Findings API", () => {
         toStatus: "RESOLVED",
         note: resolutionNote,
         actorType: "USER",
+        actorUserId: USER_ID,
       }),
     });
   });
@@ -354,19 +442,20 @@ describe("Security Findings API", () => {
     const id = "7f2f0d56-548c-4ff9-a093-263d22c74afd";
     const resolutionNote = "Corrected the security configuration.";
 
-    prismaMock.securityFinding.findUnique
-      .mockResolvedValueOnce({
-        id,
-        status: "ACKNOWLEDGED",
-      })
-      .mockResolvedValueOnce({
-        id,
-        status: "RESOLVED",
-        resolutionNote,
-      });
+    prismaMock.securityFinding.findFirst.mockResolvedValue({
+      id,
+      status: "ACKNOWLEDGED",
+    });
+
+    prismaMock.securityFinding.findUnique.mockResolvedValue({
+      id,
+      status: "RESOLVED",
+      resolutionNote,
+    });
 
     await request(app)
       .patch(`/api/security/findings/${id}/resolve`)
+      .set(authHeaders())
       .send({ resolutionNote })
       .expect(200);
 
@@ -385,6 +474,7 @@ describe("Security Findings API", () => {
       data: expect.objectContaining({
         fromStatus: "ACKNOWLEDGED",
         toStatus: "RESOLVED",
+        actorUserId: USER_ID,
       }),
     });
   });
@@ -394,6 +484,7 @@ describe("Security Findings API", () => {
 
     const response = await request(app)
       .patch(`/api/security/findings/${id}/resolve`)
+      .set(authHeaders())
       .send({ resolutionNote: "no" })
       .expect(400);
 
@@ -422,7 +513,7 @@ describe("Security Findings API", () => {
       },
     ];
 
-    prismaMock.securityFinding.findUnique.mockResolvedValue({
+    prismaMock.securityFinding.findFirst.mockResolvedValue({
       id,
       title: "Public SSH access detected",
     });
@@ -431,6 +522,7 @@ describe("Security Findings API", () => {
 
     const response = await request(app)
       .get(`/api/security/findings/${id}/history`)
+      .set(authHeaders())
       .expect(200);
 
     expect(response.body.history).toEqual(history);
@@ -444,10 +536,11 @@ describe("Security Findings API", () => {
   it("should return 404 when retrieving history for a missing finding", async () => {
     const id = "7f2f0d56-548c-4ff9-a093-263d22c74afd";
 
-    prismaMock.securityFinding.findUnique.mockResolvedValue(null);
+    prismaMock.securityFinding.findFirst.mockResolvedValue(null);
 
     const response = await request(app)
       .get(`/api/security/findings/${id}/history`)
+      .set(authHeaders())
       .expect(404);
 
     expect(response.body.message).toBe("Security finding not found.");
