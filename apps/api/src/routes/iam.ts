@@ -5,8 +5,16 @@ import { discoverCloudIam } from "../discovery/iam-discovery.service.js";
 import { scanCloudAccountIam } from "../security/iam-security.service.js";
 import { getPermissionIntelligence } from "../security/permission-intelligence.service.js";
 import { calculateIamRiskTrend } from "../security/iam-risk-history.js";
+import { requireAuth } from "../auth/middleware.js";
+import {
+  requireOrganization,
+  requireOrganizationAdmin,
+  requireOrganizationRole,
+} from "../auth/organization.js";
 
 const router = Router();
+
+router.use(requireAuth, requireOrganization);
 
 const accountIdSchema = z.string().uuid();
 
@@ -19,18 +27,15 @@ const createApprovalSchema = z.object({
   cloudIdentityId: accountIdSchema,
   ruleId: z.string().min(1).max(100),
   recommendationTitle: z.string().min(1).max(200),
-  requestedBy: z.string().min(1).max(100),
   requestReason: z.string().min(10).max(1000),
 });
 
 const approvalDecisionSchema = z.object({
   action: z.enum(["APPROVE", "REJECT"]),
-  reviewedBy: z.string().min(1).max(100),
   reviewComment: z.string().max(1000).optional(),
 });
 
 const createVerificationSchema = z.object({
-  verifiedBy: z.string().min(1).max(100),
   evidence: z.string().max(2000).optional(),
   notes: z.string().max(1000).optional(),
 });
@@ -40,6 +45,23 @@ const updateVerificationSchema = z.object({
   evidence: z.string().max(2000).optional(),
   notes: z.string().max(1000).optional(),
 });
+
+async function verifyOrgCloudAccount(
+  cloudAccountId: string,
+  organizationId: string
+) {
+  return prisma.cloudAccount.findFirst({
+    where: {
+      id: cloudAccountId,
+      organizationId,
+    },
+    select: {
+      id: true,
+      name: true,
+    },
+  });
+}
+
 // GET /api/iam/history/:cloudAccountId
 router.get("/history/:cloudAccountId", async (req, res) => {
   const validation = accountIdSchema.safeParse(req.params.cloudAccountId);
@@ -53,13 +75,10 @@ router.get("/history/:cloudAccountId", async (req, res) => {
   try {
     const cloudAccountId = validation.data;
 
-    const account = await prisma.cloudAccount.findUnique({
-      where: { id: cloudAccountId },
-      select: {
-        id: true,
-        name: true,
-      },
-    });
+    const account = await verifyOrgCloudAccount(
+      cloudAccountId,
+      req.organizationId!
+    );
 
     if (!account) {
       return res.status(404).json({
@@ -75,12 +94,10 @@ router.get("/history/:cloudAccountId", async (req, res) => {
 
     const latest = scans[0];
     const previous = scans[1];
-    const scoreChange =
-      latest && previous ? latest.riskScore - previous.riskScore : null;
 
     const trend = calculateIamRiskTrend(
       latest?.riskScore ?? null,
-      previous?.riskScore ?? null,
+      previous?.riskScore ?? null
     );
 
     return res.status(200).json({
@@ -99,68 +116,106 @@ router.get("/history/:cloudAccountId", async (req, res) => {
 });
 
 // POST /api/iam/discover/:cloudAccountId
-router.post("/discover/:cloudAccountId", async (req, res) => {
-  const validation = accountIdSchema.safeParse(req.params.cloudAccountId);
+router.post(
+  "/discover/:cloudAccountId",
+  requireOrganizationRole("OWNER", "ADMIN", "SECURITY_ANALYST"),
+  async (req, res) => {
+    const validation = accountIdSchema.safeParse(req.params.cloudAccountId);
 
-  if (!validation.success) {
-    return res.status(400).json({
-      error: "Invalid cloud account ID.",
-    });
-  }
-
-  try {
-    const discovery = await discoverCloudIam(validation.data);
-
-    return res.status(200).json({
-      message: "IAM discovery completed successfully.",
-      discovery,
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "IAM discovery failed.";
-
-    if (message === "Cloud account not found.") {
-      return res.status(404).json({ error: message });
+    if (!validation.success) {
+      return res.status(400).json({
+        error: "Invalid cloud account ID.",
+      });
     }
 
-    if (
-      message === "Cloud account is inactive." ||
-      message.startsWith("IAM discovery is not yet implemented")
-    ) {
-      return res.status(409).json({ error: message });
+    try {
+      const account = await verifyOrgCloudAccount(
+        validation.data,
+        req.organizationId!
+      );
+
+      if (!account) {
+        return res.status(404).json({
+          error: "Cloud account not found.",
+        });
+      }
+
+      const discovery = await discoverCloudIam(validation.data);
+
+      return res.status(200).json({
+        message: "IAM discovery completed successfully.",
+        discovery,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "IAM discovery failed.";
+
+      if (message === "Cloud account not found.") {
+        return res.status(404).json({ error: message });
+      }
+
+      if (
+        message === "Cloud account is inactive." ||
+        message.startsWith("IAM discovery is not yet implemented")
+      ) {
+        return res.status(409).json({ error: message });
+      }
+
+      console.error("IAM discovery failed:", error);
+
+      return res.status(500).json({
+        error: "Unable to complete IAM discovery.",
+      });
+    }
+  }
+);
+
+// POST /api/iam/scan/:cloudAccountId
+router.post(
+  "/scan/:cloudAccountId",
+  requireOrganizationRole("OWNER", "ADMIN", "SECURITY_ANALYST"),
+  async (req, res) => {
+    const validation = accountIdSchema.safeParse(req.params.cloudAccountId);
+
+    if (!validation.success) {
+      return res.status(400).json({
+        error: "Invalid cloud account ID.",
+      });
     }
 
-    console.error("IAM discovery failed:", error);
+    try {
+      const account = await verifyOrgCloudAccount(
+        validation.data,
+        req.organizationId!
+      );
 
-    return res.status(500).json({
-      error: "Unable to complete IAM discovery.",
-    });
+      if (!account) {
+        return res.status(404).json({
+          error: "Cloud account not found",
+        });
+      }
+
+      const result = await scanCloudAccountIam(validation.data);
+
+      return res.status(200).json({
+        message: "IAM security scan completed successfully.",
+        scan: result,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to scan IAM security.";
+
+      const status =
+        message === "Cloud account not found"
+          ? 404
+          : message === "Cloud account is inactive"
+            ? 409
+            : 500;
+
+      return res.status(status).json({ error: message });
+    }
   }
-});
-router.post("/scan/:cloudAccountId", async (req, res) => {
-  try {
-    const { cloudAccountId } = req.params;
-
-    const result = await scanCloudAccountIam(cloudAccountId);
-
-    res.status(200).json({
-      message: "IAM security scan completed successfully.",
-      scan: result,
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to scan IAM security.";
-
-    const status =
-      message === "Cloud account not found"
-        ? 404
-        : message === "Cloud account is inactive"
-          ? 409
-          : 500;
-
-    res.status(status).json({ error: message });
-  }
-});
+);
 
 // GET /api/iam/identities?cloudAccountId=...
 router.get("/identities", async (req, res) => {
@@ -173,6 +228,17 @@ router.get("/identities", async (req, res) => {
   }
 
   try {
+    const account = await verifyOrgCloudAccount(
+      validation.data.cloudAccountId,
+      req.organizationId!
+    );
+
+    if (!account) {
+      return res.status(404).json({
+        error: "Cloud account not found.",
+      });
+    }
+
     const identities = await prisma.cloudIdentity.findMany({
       where: {
         cloudAccountId: validation.data.cloudAccountId,
@@ -213,8 +279,19 @@ router.get("/permission-analysis", async (req, res) => {
   }
 
   try {
-    const analysis = await getPermissionIntelligence(
+    const account = await verifyOrgCloudAccount(
       validation.data.cloudAccountId,
+      req.organizationId!
+    );
+
+    if (!account) {
+      return res.status(404).json({
+        error: "Cloud account not found",
+      });
+    }
+
+    const analysis = await getPermissionIntelligence(
+      validation.data.cloudAccountId
     );
 
     return res.status(200).json({
@@ -254,6 +331,17 @@ router.get("/roles", async (req, res) => {
   }
 
   try {
+    const account = await verifyOrgCloudAccount(
+      validation.data.cloudAccountId,
+      req.organizationId!
+    );
+
+    if (!account) {
+      return res.status(404).json({
+        error: "Cloud account not found.",
+      });
+    }
+
     const roles = await prisma.cloudRoleDefinition.findMany({
       where: {
         cloudAccountId: validation.data.cloudAccountId,
@@ -294,6 +382,17 @@ router.get("/assignments", async (req, res) => {
   }
 
   try {
+    const account = await verifyOrgCloudAccount(
+      validation.data.cloudAccountId,
+      req.organizationId!
+    );
+
+    if (!account) {
+      return res.status(404).json({
+        error: "Cloud account not found.",
+      });
+    }
+
     const assignments = await prisma.cloudRoleAssignment.findMany({
       where: {
         cloudAccountId: validation.data.cloudAccountId,
@@ -321,75 +420,77 @@ router.get("/assignments", async (req, res) => {
 });
 
 // POST /api/iam/approvals
-router.post("/approvals", async (req, res) => {
-  const validation = createApprovalSchema.safeParse(req.body);
+router.post(
+  "/approvals",
+  requireOrganizationRole("OWNER", "ADMIN", "SECURITY_ANALYST"),
+  async (req, res) => {
+    const validation = createApprovalSchema.safeParse(req.body);
 
-  if (!validation.success) {
-    return res.status(400).json({
-      error: "Invalid approval request.",
-      details: validation.error.flatten(),
-    });
-  }
-
-  try {
-    const {
-      cloudAccountId,
-      cloudIdentityId,
-      ruleId,
-      recommendationTitle,
-      requestedBy,
-      requestReason,
-    } = validation.data;
-
-    const [account, identity] = await Promise.all([
-      prisma.cloudAccount.findUnique({
-        where: { id: cloudAccountId },
-        select: { id: true },
-      }),
-      prisma.cloudIdentity.findFirst({
-        where: {
-          id: cloudIdentityId,
-          cloudAccountId,
-        },
-        select: { id: true },
-      }),
-    ]);
-
-    if (!account) {
-      return res.status(404).json({
-        error: "Cloud account not found.",
+    if (!validation.success) {
+      return res.status(400).json({
+        error: "Invalid approval request.",
+        details: validation.error.flatten(),
       });
     }
 
-    if (!identity) {
-      return res.status(404).json({
-        error: "Cloud identity not found in this cloud account.",
-      });
-    }
-
-    const approval = await prisma.iamRemediationApproval.create({
-      data: {
+    try {
+      const {
         cloudAccountId,
         cloudIdentityId,
         ruleId,
         recommendationTitle,
-        requestedBy,
         requestReason,
-      },
-    });
+      } = validation.data;
 
-    return res.status(201).json({
-      message: "Remediation approval request created successfully.",
-      approval,
-    });
-  } catch (error) {
-    console.error("Failed to create remediation approval:", error);
+      const [account, identity] = await Promise.all([
+        verifyOrgCloudAccount(cloudAccountId, req.organizationId!),
+        prisma.cloudIdentity.findFirst({
+          where: {
+            id: cloudIdentityId,
+            cloudAccountId,
+          },
+          select: { id: true },
+        }),
+      ]);
 
-    return res.status(500).json({
-      error: "Unable to create remediation approval request.",
-    });
+      if (!account) {
+        return res.status(404).json({
+          error: "Cloud account not found.",
+        });
+      }
+
+      if (!identity) {
+        return res.status(404).json({
+          error: "Cloud identity not found in this cloud account.",
+        });
+      }
+
+      const approval = await prisma.iamRemediationApproval.create({
+        data: {
+          cloudAccountId,
+          cloudIdentityId,
+          ruleId,
+          recommendationTitle,
+          requestedBy: req.user!.email,
+          requestedByUserId: req.user!.id,
+          requestReason,
+        },
+      });
+
+      return res.status(201).json({
+        message: "Remediation approval request created successfully.",
+        approval,
+      });
+    } catch (error) {
+      console.error("Failed to create remediation approval:", error);
+
+      return res.status(500).json({
+        error: "Unable to create remediation approval request.",
+      });
+    }
   }
-});
+);
+
 // GET /api/iam/approvals?cloudAccountId=...
 router.get("/approvals", async (req, res) => {
   const validation = accountQuerySchema.safeParse(req.query);
@@ -401,6 +502,17 @@ router.get("/approvals", async (req, res) => {
   }
 
   try {
+    const account = await verifyOrgCloudAccount(
+      validation.data.cloudAccountId,
+      req.organizationId!
+    );
+
+    if (!account) {
+      return res.status(404).json({
+        error: "Cloud account not found.",
+      });
+    }
+
     const approvals = await prisma.iamRemediationApproval.findMany({
       where: {
         cloudAccountId: validation.data.cloudAccountId,
@@ -433,152 +545,178 @@ router.get("/approvals", async (req, res) => {
 });
 
 // PATCH /api/iam/approvals/:id/decision
-router.patch("/approvals/:id/decision", async (req, res) => {
-  const idValidation = accountIdSchema.safeParse(req.params.id);
-  const bodyValidation = approvalDecisionSchema.safeParse(req.body);
+router.patch(
+  "/approvals/:id/decision",
+  requireOrganizationAdmin,
+  async (req, res) => {
+    const idValidation = accountIdSchema.safeParse(req.params.id);
+    const bodyValidation = approvalDecisionSchema.safeParse(req.body);
 
-  if (!idValidation.success || !bodyValidation.success) {
-    return res.status(400).json({
-      error: "Invalid approval decision request.",
-    });
-  }
+    if (!idValidation.success || !bodyValidation.success) {
+      return res.status(400).json({
+        error: "Invalid approval decision request.",
+      });
+    }
 
-  try {
-    const { action, reviewedBy, reviewComment } = bodyValidation.data;
+    try {
+      const { action, reviewComment } = bodyValidation.data;
+      const reviewerId = req.user!.id;
+      const reviewerEmail = req.user!.email;
+      const organizationId = req.organizationId!;
 
-    const result = await prisma.$transaction(async (tx) => {
-      const approval = await tx.iamRemediationApproval.findUnique({
-        where: { id: idValidation.data },
+      const result = await prisma.$transaction(async (tx) => {
+        const approval = await tx.iamRemediationApproval.findFirst({
+          where: {
+            id: idValidation.data,
+            cloudAccount: {
+              organizationId,
+            },
+          },
+        });
+
+        if (!approval) {
+          return { type: "NOT_FOUND" as const };
+        }
+
+        if (approval.status !== "PENDING") {
+          return { type: "CONFLICT" as const };
+        }
+
+        if (
+          approval.requestedByUserId === reviewerId ||
+          approval.requestedBy === reviewerEmail
+        ) {
+          return { type: "SELF_REVIEW" as const };
+        }
+
+        const updated = await tx.iamRemediationApproval.updateMany({
+          where: {
+            id: idValidation.data,
+            status: "PENDING",
+          },
+          data: {
+            status: action === "APPROVE" ? "APPROVED" : "REJECTED",
+            reviewedBy: reviewerEmail,
+            reviewedByUserId: reviewerId,
+            reviewComment: reviewComment ?? null,
+            reviewedAt: new Date(),
+          },
+        });
+
+        if (updated.count !== 1) {
+          return { type: "CONFLICT" as const };
+        }
+
+        const updatedApproval = await tx.iamRemediationApproval.findUnique({
+          where: { id: idValidation.data },
+          include: {
+            cloudIdentity: {
+              select: {
+                id: true,
+                displayName: true,
+                identityType: true,
+              },
+            },
+          },
+        });
+
+        return {
+          type: "SUCCESS" as const,
+          approval: updatedApproval,
+        };
       });
 
-      if (!approval) {
-        return { type: "NOT_FOUND" as const };
+      if (result.type === "NOT_FOUND") {
+        return res.status(404).json({
+          error: "Approval request not found.",
+        });
       }
 
-      if (approval.status !== "PENDING") {
-        return { type: "CONFLICT" as const };
+      if (result.type === "CONFLICT") {
+        return res.status(409).json({
+          error: "This approval request has already been decided or cancelled.",
+        });
       }
 
-      if (approval.requestedBy === reviewedBy) {
-        return { type: "SELF_REVIEW" as const };
+      if (result.type === "SELF_REVIEW") {
+        return res.status(403).json({
+          error: "Requesters cannot review their own approval requests.",
+        });
       }
 
-      const updated = await tx.iamRemediationApproval.updateMany({
+      return res.status(200).json({
+        message: `Approval request ${action === "APPROVE" ? "approved" : "rejected"} successfully.`,
+        approval: result.approval,
+      });
+    } catch (error) {
+      console.error("Failed to process approval decision:", error);
+
+      return res.status(500).json({
+        error: "Unable to process approval decision.",
+      });
+    }
+  }
+);
+
+// POST /api/iam/approvals/:id/verifications
+router.post(
+  "/approvals/:id/verifications",
+  requireOrganizationRole("OWNER", "ADMIN", "SECURITY_ANALYST"),
+  async (req, res) => {
+    const idValidation = accountIdSchema.safeParse(req.params.id);
+    const bodyValidation = createVerificationSchema.safeParse(req.body);
+
+    if (!idValidation.success || !bodyValidation.success) {
+      return res.status(400).json({
+        error: "Invalid remediation verification request.",
+      });
+    }
+
+    try {
+      const approval = await prisma.iamRemediationApproval.findFirst({
         where: {
           id: idValidation.data,
-          status: "PENDING",
-        },
-        data: {
-          status: action === "APPROVE" ? "APPROVED" : "REJECTED",
-          reviewedBy,
-          reviewComment: reviewComment ?? null,
-          reviewedAt: new Date(),
-        },
-      });
-
-      if (updated.count !== 1) {
-        return { type: "CONFLICT" as const };
-      }
-
-      const updatedApproval = await tx.iamRemediationApproval.findUnique({
-        where: { id: idValidation.data },
-        include: {
-          cloudIdentity: {
-            select: {
-              id: true,
-              displayName: true,
-              identityType: true,
-            },
+          cloudAccount: {
+            organizationId: req.organizationId!,
           },
         },
       });
 
-      return {
-        type: "SUCCESS" as const,
-        approval: updatedApproval,
-      };
-    });
+      if (!approval) {
+        return res.status(404).json({
+          error: "Approval request not found.",
+        });
+      }
 
-    if (result.type === "NOT_FOUND") {
-      return res.status(404).json({
-        error: "Approval request not found.",
+      if (approval.status !== "APPROVED") {
+        return res.status(409).json({
+          error: "Only approved remediation requests can be verified.",
+        });
+      }
+
+      const verification = await prisma.iamRemediationVerification.create({
+        data: {
+          approvalId: approval.id,
+          verifiedBy: req.user!.email,
+          verifiedByUserId: req.user!.id,
+          evidence: bodyValidation.data.evidence,
+          notes: bodyValidation.data.notes,
+        },
+      });
+
+      return res.status(201).json({
+        message: "Remediation verification record created successfully.",
+        verification,
+      });
+    } catch (error) {
+      console.error("Failed to create remediation verification:", error);
+
+      return res.status(500).json({
+        error: "Unable to create remediation verification record.",
       });
     }
-
-    if (result.type === "CONFLICT") {
-      return res.status(409).json({
-        error: "This approval request has already been decided or cancelled.",
-      });
-    }
-
-    if (result.type === "SELF_REVIEW") {
-      return res.status(403).json({
-        error: "Requesters cannot review their own approval requests.",
-      });
-    }
-
-    return res.status(200).json({
-      message: `Approval request ${action === "APPROVE" ? "approved" : "rejected"} successfully.`,
-      approval: result.approval,
-    });
-  } catch (error) {
-    console.error("Failed to process approval decision:", error);
-
-    return res.status(500).json({
-      error: "Unable to process approval decision.",
-    });
   }
-});
-
-// POST /api/iam/approvals/:id/verifications
-router.post("/approvals/:id/verifications", async (req, res) => {
-  const idValidation = accountIdSchema.safeParse(req.params.id);
-  const bodyValidation = createVerificationSchema.safeParse(req.body);
-
-  if (!idValidation.success || !bodyValidation.success) {
-    return res.status(400).json({
-      error: "Invalid remediation verification request.",
-    });
-  }
-
-  try {
-    const approval = await prisma.iamRemediationApproval.findUnique({
-      where: { id: idValidation.data },
-    });
-
-    if (!approval) {
-      return res.status(404).json({
-        error: "Approval request not found.",
-      });
-    }
-
-    if (approval.status !== "APPROVED") {
-      return res.status(409).json({
-        error: "Only approved remediation requests can be verified.",
-      });
-    }
-
-    const verification = await prisma.iamRemediationVerification.create({
-      data: {
-        approvalId: approval.id,
-        verifiedBy: bodyValidation.data.verifiedBy,
-        evidence: bodyValidation.data.evidence,
-        notes: bodyValidation.data.notes,
-      },
-    });
-
-    return res.status(201).json({
-      message: "Remediation verification record created successfully.",
-      verification,
-    });
-  } catch (error) {
-    console.error("Failed to create remediation verification:", error);
-
-    return res.status(500).json({
-      error: "Unable to create remediation verification record.",
-    });
-  }
-});
+);
 
 // GET /api/iam/approvals/:id/verifications
 router.get("/approvals/:id/verifications", async (req, res) => {
@@ -591,8 +729,13 @@ router.get("/approvals/:id/verifications", async (req, res) => {
   }
 
   try {
-    const approval = await prisma.iamRemediationApproval.findUnique({
-      where: { id: idValidation.data },
+    const approval = await prisma.iamRemediationApproval.findFirst({
+      where: {
+        id: idValidation.data,
+        cloudAccount: {
+          organizationId: req.organizationId!,
+        },
+      },
       select: { id: true },
     });
 
@@ -625,169 +768,193 @@ router.get("/approvals/:id/verifications", async (req, res) => {
 });
 
 // PATCH /api/iam/verifications/:id
-router.patch("/verifications/:id", async (req, res) => {
-  const idValidation = accountIdSchema.safeParse(req.params.id);
-  const bodyValidation = updateVerificationSchema.safeParse(req.body);
+router.patch(
+  "/verifications/:id",
+  requireOrganizationRole("OWNER", "ADMIN", "SECURITY_ANALYST"),
+  async (req, res) => {
+    const idValidation = accountIdSchema.safeParse(req.params.id);
+    const bodyValidation = updateVerificationSchema.safeParse(req.body);
 
-  if (!idValidation.success || !bodyValidation.success) {
-    return res.status(400).json({
-      error: "Invalid verification update request.",
-    });
-  }
-
-  try {
-    const result = await prisma.$transaction(async (tx) => {
-      const verification = await tx.iamRemediationVerification.findUnique({
-        where: { id: idValidation.data },
+    if (!idValidation.success || !bodyValidation.success) {
+      return res.status(400).json({
+        error: "Invalid verification update request.",
       });
+    }
 
-      if (!verification) {
-        return { type: "NOT_FOUND" as const };
-      }
+    try {
+      const organizationId = req.organizationId!;
 
-      if (verification.status !== "PENDING") {
-        return { type: "CONFLICT" as const };
-      }
-
-      const updated = await tx.iamRemediationVerification.updateMany({
-        where: {
-          id: idValidation.data,
-          status: "PENDING",
-        },
-        data: {
-          status: bodyValidation.data.status,
-          evidence: bodyValidation.data.evidence,
-          notes: bodyValidation.data.notes,
-          verifiedAt: new Date(),
-        },
-      });
-
-      if (updated.count !== 1) {
-        return { type: "CONFLICT" as const };
-      }
-
-      const updatedVerification =
-        await tx.iamRemediationVerification.findUnique({
-          where: { id: idValidation.data },
+      const result = await prisma.$transaction(async (tx) => {
+        const verification = await tx.iamRemediationVerification.findFirst({
+          where: {
+            id: idValidation.data,
+            approval: {
+              cloudAccount: {
+                organizationId,
+              },
+            },
+          },
         });
 
-      return {
-        type: "SUCCESS" as const,
-        verification: updatedVerification,
-      };
-    });
+        if (!verification) {
+          return { type: "NOT_FOUND" as const };
+        }
 
-    if (result.type === "NOT_FOUND") {
-      return res.status(404).json({
-        error: "Verification record not found.",
+        if (verification.status !== "PENDING") {
+          return { type: "CONFLICT" as const };
+        }
+
+        const updated = await tx.iamRemediationVerification.updateMany({
+          where: {
+            id: idValidation.data,
+            status: "PENDING",
+          },
+          data: {
+            status: bodyValidation.data.status,
+            evidence: bodyValidation.data.evidence,
+            notes: bodyValidation.data.notes,
+            verifiedAt: new Date(),
+          },
+        });
+
+        if (updated.count !== 1) {
+          return { type: "CONFLICT" as const };
+        }
+
+        const updatedVerification =
+          await tx.iamRemediationVerification.findUnique({
+            where: { id: idValidation.data },
+          });
+
+        return {
+          type: "SUCCESS" as const,
+          verification: updatedVerification,
+        };
+      });
+
+      if (result.type === "NOT_FOUND") {
+        return res.status(404).json({
+          error: "Verification record not found.",
+        });
+      }
+
+      if (result.type === "CONFLICT") {
+        return res.status(409).json({
+          error: "Only pending verification records can be updated.",
+        });
+      }
+
+      return res.status(200).json({
+        message: "Remediation verification updated successfully.",
+        verification: result.verification,
+      });
+    } catch (error) {
+      console.error("Failed to update remediation verification:", error);
+
+      return res.status(500).json({
+        error: "Unable to update remediation verification.",
       });
     }
-
-    if (result.type === "CONFLICT") {
-      return res.status(409).json({
-        error: "Only pending verification records can be updated.",
-      });
-    }
-
-    return res.status(200).json({
-      message: "Remediation verification updated successfully.",
-      verification: result.verification,
-    });
-  } catch (error) {
-    console.error("Failed to update remediation verification:", error);
-
-    return res.status(500).json({
-      error: "Unable to update remediation verification.",
-    });
   }
-});
+);
 
 // PATCH /api/iam/approvals/:id/cancel
-router.patch("/approvals/:id/cancel", async (req, res) => {
-  const idValidation = accountIdSchema.safeParse(req.params.id);
+router.patch(
+  "/approvals/:id/cancel",
+  requireOrganizationRole("OWNER", "ADMIN", "SECURITY_ANALYST"),
+  async (req, res) => {
+    const idValidation = accountIdSchema.safeParse(req.params.id);
 
-  const requesterValidation = z
-    .object({
-      requestedBy: z.string().min(1).max(100),
-    })
-    .safeParse(req.body);
+    if (!idValidation.success) {
+      return res.status(400).json({
+        error: "Invalid approval cancellation request.",
+      });
+    }
 
-  if (!idValidation.success || !requesterValidation.success) {
-    return res.status(400).json({
-      error: "Invalid approval cancellation request.",
-    });
+    try {
+      const userId = req.user!.id;
+      const userEmail = req.user!.email;
+      const organizationId = req.organizationId!;
+
+      const result = await prisma.$transaction(async (tx) => {
+        const approval = await tx.iamRemediationApproval.findFirst({
+          where: {
+            id: idValidation.data,
+            cloudAccount: {
+              organizationId,
+            },
+          },
+        });
+
+        if (!approval) {
+          return { type: "NOT_FOUND" as const };
+        }
+
+        const isOriginalRequester = approval.requestedByUserId
+          ? approval.requestedByUserId === userId
+          : approval.requestedBy === userEmail;
+
+        if (!isOriginalRequester) {
+          return { type: "FORBIDDEN" as const };
+        }
+
+        if (approval.status !== "PENDING") {
+          return { type: "CONFLICT" as const };
+        }
+
+        const updated = await tx.iamRemediationApproval.updateMany({
+          where: {
+            id: idValidation.data,
+            status: "PENDING",
+          },
+          data: {
+            status: "CANCELLED",
+            cancelledAt: new Date(),
+          },
+        });
+
+        if (updated.count !== 1) {
+          return { type: "CONFLICT" as const };
+        }
+
+        return {
+          type: "SUCCESS" as const,
+          approval: await tx.iamRemediationApproval.findUnique({
+            where: { id: idValidation.data },
+          }),
+        };
+      });
+
+      if (result.type === "NOT_FOUND") {
+        return res.status(404).json({
+          error: "Approval request not found.",
+        });
+      }
+
+      if (result.type === "FORBIDDEN") {
+        return res.status(403).json({
+          error: "Only the original requester can cancel this request.",
+        });
+      }
+
+      if (result.type === "CONFLICT") {
+        return res.status(409).json({
+          error: "Only pending approval requests can be cancelled.",
+        });
+      }
+
+      return res.status(200).json({
+        message: "Approval request cancelled successfully.",
+        approval: result.approval,
+      });
+    } catch (error) {
+      console.error("Failed to cancel approval request:", error);
+
+      return res.status(500).json({
+        error: "Unable to cancel approval request.",
+      });
+    }
   }
+);
 
-  try {
-    const result = await prisma.$transaction(async (tx) => {
-      const approval = await tx.iamRemediationApproval.findUnique({
-        where: { id: idValidation.data },
-      });
-
-      if (!approval) {
-        return { type: "NOT_FOUND" as const };
-      }
-
-      if (approval.requestedBy !== requesterValidation.data.requestedBy) {
-        return { type: "FORBIDDEN" as const };
-      }
-
-      if (approval.status !== "PENDING") {
-        return { type: "CONFLICT" as const };
-      }
-
-      const updated = await tx.iamRemediationApproval.updateMany({
-        where: {
-          id: idValidation.data,
-          status: "PENDING",
-          requestedBy: requesterValidation.data.requestedBy,
-        },
-        data: {
-          status: "CANCELLED",
-          cancelledAt: new Date(),
-        },
-      });
-
-      if (updated.count !== 1) {
-        return { type: "CONFLICT" as const };
-      }
-
-      return {
-        type: "SUCCESS" as const,
-        approval: await tx.iamRemediationApproval.findUnique({
-          where: { id: idValidation.data },
-        }),
-      };
-    });
-
-    if (result.type === "NOT_FOUND") {
-      return res.status(404).json({
-        error: "Approval request not found.",
-      });
-    }
-
-    if (result.type === "FORBIDDEN") {
-      return res.status(403).json({
-        error: "Only the original requester can cancel this request.",
-      });
-    }
-
-    if (result.type === "CONFLICT") {
-      return res.status(409).json({
-        error: "Only pending approval requests can be cancelled.",
-      });
-    }
-
-    return res.status(200).json({
-      message: "Approval request cancelled successfully.",
-      approval: result.approval,
-    });
-  } catch (error) {
-    console.error("Failed to cancel approval request:", error);
-
-    return res.status(500).json({
-      error: "Unable to cancel approval request.",
-    });
-  }
-});
 export default router;
