@@ -1,0 +1,1 @@
+- Re-verified tenant isolation and RBAC enforcement across security and IAM routes. 
