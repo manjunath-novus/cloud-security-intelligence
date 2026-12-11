@@ -1,0 +1,191 @@
+import enum
+from datetime import datetime
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.database import Base
+
+
+class UserStatus(str, enum.Enum):
+    ACTIVE = "ACTIVE"
+    DISABLED = "DISABLED"
+
+
+class OrganizationStatus(str, enum.Enum):
+    ACTIVE = "ACTIVE"
+    SUSPENDED = "SUSPENDED"
+
+
+class OrganizationRole(str, enum.Enum):
+    OWNER = "OWNER"
+    ADMIN = "ADMIN"
+    SECURITY_ANALYST = "SECURITY_ANALYST"
+    VIEWER = "VIEWER"
+
+
+class SecuritySeverity(str, enum.Enum):
+    CRITICAL = "CRITICAL"
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    INFORMATIONAL = "INFORMATIONAL"
+
+
+class FindingStatus(str, enum.Enum):
+    OPEN = "OPEN"
+    ACKNOWLEDGED = "ACKNOWLEDGED"
+    RESOLVED = "RESOLVED"
+
+
+class User(Base):
+    __tablename__ = "User"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    passwordHash: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[UserStatus] = mapped_column(
+        Enum(UserStatus, name="UserStatus", create_type=False),
+        default=UserStatus.ACTIVE,
+        nullable=False,
+    )
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updatedAt: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    memberships: Mapped[list["OrganizationMembership"]] = relationship(back_populates="user")
+    sessions: Mapped[list["Session"]] = relationship(back_populates="user")
+
+
+class Organization(Base):
+    __tablename__ = "Organization"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    status: Mapped[OrganizationStatus] = mapped_column(
+        Enum(OrganizationStatus, name="OrganizationStatus", create_type=False),
+        default=OrganizationStatus.ACTIVE,
+        nullable=False,
+    )
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updatedAt: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    memberships: Mapped[list["OrganizationMembership"]] = relationship(back_populates="organization")
+    cloud_accounts: Mapped[list["CloudAccount"]] = relationship(back_populates="organization")
+
+
+class OrganizationMembership(Base):
+    __tablename__ = "OrganizationMembership"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    userId: Mapped[str] = mapped_column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=False)
+    organizationId: Mapped[str] = mapped_column(
+        String, ForeignKey("Organization.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[OrganizationRole] = mapped_column(
+        Enum(OrganizationRole, name="OrganizationRole", create_type=False),
+        default=OrganizationRole.VIEWER,
+        nullable=False,
+    )
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updatedAt: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship(back_populates="memberships")
+    organization: Mapped["Organization"] = relationship(back_populates="memberships")
+
+
+class Session(Base):
+    __tablename__ = "Session"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    userId: Mapped[str] = mapped_column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=False)
+    tokenHash: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    expiresAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revokedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lastSeenAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    userAgent: Mapped[str | None] = mapped_column(String, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped["User"] = relationship(back_populates="sessions")
+
+
+class CloudAccount(Base):
+    __tablename__ = "CloudAccount"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    organizationId: Mapped[str] = mapped_column(
+        String, ForeignKey("Organization.id", ondelete="RESTRICT"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    accountId: Mapped[str] = mapped_column(String, nullable=False)
+    environment: Mapped[str] = mapped_column(String, default="development", nullable=False)
+    region: Mapped[str | None] = mapped_column(String, nullable=True)
+    isActive: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updatedAt: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    organization: Mapped["Organization"] = relationship(back_populates="cloud_accounts")
+    resources: Mapped[list["CloudResource"]] = relationship(back_populates="cloud_account")
+
+
+class CloudResource(Base):
+    __tablename__ = "CloudResource"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    cloudAccountId: Mapped[str] = mapped_column(
+        String, ForeignKey("CloudAccount.id", ondelete="CASCADE"), nullable=False
+    )
+    providerResourceId: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    resourceType: Mapped[str] = mapped_column(String, nullable=False)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    region: Mapped[str | None] = mapped_column(String, nullable=True)
+    metadata_: Mapped[dict] = mapped_column("metadata", JSONB, default=dict, nullable=False)
+    discoverySource: Mapped[str] = mapped_column(String, default="SIMULATED", nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updatedAt: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    cloud_account: Mapped["CloudAccount"] = relationship(back_populates="resources")
+    findings: Mapped[list["SecurityFinding"]] = relationship(back_populates="cloud_resource")
+
+
+class SecurityFinding(Base):
+    __tablename__ = "SecurityFinding"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    cloudResourceId: Mapped[str | None] = mapped_column(
+        String, ForeignKey("CloudResource.id", ondelete="CASCADE"), nullable=True
+    )
+    cloudIdentityId: Mapped[str | None] = mapped_column(String, nullable=True)
+    ruleId: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    severity: Mapped[SecuritySeverity] = mapped_column(
+        Enum(SecuritySeverity, name="SecuritySeverity", create_type=False), nullable=False
+    )
+    status: Mapped[FindingStatus] = mapped_column(
+        Enum(FindingStatus, name="FindingStatus", create_type=False),
+        default=FindingStatus.OPEN,
+        nullable=False,
+    )
+    evidence: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    remediation: Mapped[str] = mapped_column(Text, nullable=False)
+    firstDetectedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    lastDetectedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    resolvedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updatedAt: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    cloud_resource: Mapped["CloudResource | None"] = relationship(back_populates="findings")
