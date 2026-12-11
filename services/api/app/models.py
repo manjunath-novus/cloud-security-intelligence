@@ -189,3 +189,78 @@ class SecurityFinding(Base):
     )
 
     cloud_resource: Mapped["CloudResource | None"] = relationship(back_populates="findings")
+    
+class PrincipalType(str, enum.Enum):
+    USER = "USER"
+    SERVICE_PRINCIPAL = "SERVICE_PRINCIPAL"
+    MANAGED_IDENTITY = "MANAGED_IDENTITY"
+    GROUP = "GROUP"
+
+
+class RemediationStatus(str, enum.Enum):
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    EXECUTED = "EXECUTED"
+    VERIFIED = "VERIFIED"
+
+
+class CloudIdentity(Base):
+    __tablename__ = "CloudIdentity"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    cloudAccountId: Mapped[str] = mapped_column(
+        String, ForeignKey("CloudAccount.id", ondelete="CASCADE"), nullable=False
+    )
+    principalId: Mapped[str] = mapped_column(String, nullable=False)
+    displayName: Mapped[str] = mapped_column(String, nullable=False)
+    principalType: Mapped[PrincipalType] = mapped_column(
+        Enum(PrincipalType, name="PrincipalType", create_type=False),
+        default=PrincipalType.USER,
+        nullable=False,
+    )
+    isEnabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mfaEnabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    lastSignInAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    role_assignments: Mapped[list["CloudRoleAssignment"]] = relationship(back_populates="identity")
+
+
+class CloudRoleAssignment(Base):
+    __tablename__ = "CloudRoleAssignment"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    cloudIdentityId: Mapped[str] = mapped_column(
+        String, ForeignKey("CloudIdentity.id", ondelete="CASCADE"), nullable=False
+    )
+    roleName: Mapped[str] = mapped_column(String, nullable=False)
+    scope: Mapped[str] = mapped_column(String, nullable=False)
+    permissions: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    identity: Mapped["CloudIdentity"] = relationship(back_populates="role_assignments")
+
+
+class IamRemediationRequest(Base):
+    __tablename__ = "IamRemediationRequest"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    organizationId: Mapped[str] = mapped_column(
+        String, ForeignKey("Organization.id", ondelete="CASCADE"), nullable=False
+    )
+    cloudIdentityId: Mapped[str] = mapped_column(
+        String, ForeignKey("CloudIdentity.id", ondelete="CASCADE"), nullable=False
+    )
+    ruleId: Mapped[str] = mapped_column(String, nullable=False)
+    proposedAction: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[RemediationStatus] = mapped_column(
+        Enum(RemediationStatus, name="RemediationStatus", create_type=False),
+        default=RemediationStatus.PENDING_APPROVAL,
+        nullable=False,
+    )
+    requestedByUserId: Mapped[str] = mapped_column(String, ForeignKey("User.id"), nullable=False)
+    reviewedByUserId: Mapped[str | None] = mapped_column(String, ForeignKey("User.id"), nullable=True)
+    reviewNotes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verifiedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
