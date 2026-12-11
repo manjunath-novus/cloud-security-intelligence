@@ -1,6 +1,6 @@
 
 "use client";
-
+import { apiRequest } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import {
   Boxes,
@@ -19,9 +19,6 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "@/components/layout/app-shell";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
 type Provider = "AZURE" | "AWS" | "GCP";
 type DiscoverySource = "SIMULATED" | "LIVE";
@@ -109,56 +106,45 @@ export default function ResourceInventoryPage() {
   const [success, setSuccess] = useState("");
 
   const loadAccounts = useCallback(async () => {
-    const response = await fetch(`${API_URL}/api/cloud-accounts`);
+  const data = await apiRequest<{ accounts: CloudAccount[] }>(
+    "/cloud-accounts"
+  );
+  setAccounts(data.accounts ?? []);
+}, []);
 
-    if (!response.ok) {
-      throw new Error("Unable to load cloud accounts.");
-    }
+const loadResources = useCallback(async () => {
+  const params: Record<string, string> = {
+    page: String(pagination.page),
+    limit: String(pagination.limit),
+  };
 
-    const data = await response.json();
-    setAccounts(data.accounts ?? data);
-  }, []);
+  if (selectedAccount !== "all") {
+    params.cloudAccountId = selectedAccount;
+  }
+  if (selectedProvider !== "all") {
+    params.provider = selectedProvider;
+  }
+  if (selectedSource !== "all") {
+    params.discoverySource = selectedSource;
+  }
 
-  const loadResources = useCallback(async () => {
-    const params = new URLSearchParams({
-      page: String(pagination.page),
-      limit: String(pagination.limit),
-    });
+  const data = await apiRequest<{
+    resources?: CloudResource[];
+    pagination?: Partial<typeof pagination>;
+  }>("/resources", { params });
 
-    if (selectedAccount !== "all") {
-      params.set("cloudAccountId", selectedAccount);
-    }
-
-    if (selectedProvider !== "all") {
-      params.set("provider", selectedProvider);
-    }
-
-    if (selectedSource !== "all") {
-      params.set("discoverySource", selectedSource);
-    }
-
-    const response = await fetch(
-      `${API_URL}/api/resources?${params.toString()}`
-    );
-
-    if (!response.ok) {
-      throw new Error("Unable to load resource inventory.");
-    }
-
-    const data = await response.json();
-
-    setResources(data.resources ?? []);
-    setPagination((current) => ({
-      ...current,
-      ...(data.pagination ?? {}),
-    }));
-  }, [
-    pagination.page,
-    pagination.limit,
-    selectedAccount,
-    selectedProvider,
-    selectedSource,
-  ]);
+  setResources(data.resources ?? []);
+  setPagination((current) => ({
+    ...current,
+    ...(data.pagination ?? {}),
+  }));
+}, [
+  pagination.page,
+  pagination.limit,
+  selectedAccount,
+  selectedProvider,
+  selectedSource,
+]);
 
   const loadPage = useCallback(async () => {
     setLoading(true);
@@ -207,30 +193,19 @@ export default function ResourceInventoryPage() {
     setSuccess("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/resources/discover/${selectedAccount}`,
-        { method: "POST" }
-      );
+    const data = await apiRequest<{ created?: number; updated?: number }>(
+      `/resources/discover/${selectedAccount}`,
+      { method: "POST" }
+    );
 
-      const data = await response.json();
+    await loadResources();
 
-      if (!response.ok) {
-        throw new Error(data.message || "Resource discovery failed.");
-      }
-
-      await loadResources();
-
-      setSuccess(
-        `Discovery completed: ${data.created ?? 0} created, ${
-          data.updated ?? 0
-        } updated.`
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Discovery failed."
-      );
-    } finally {
-      setDiscovering(false);
+    setSuccess(
+      `Discovery completed: ${data.created ?? 0} created, ${
+        data.updated ?? 0
+      } updated.`
+    );
+  } catch (err) {
     }
   }
 

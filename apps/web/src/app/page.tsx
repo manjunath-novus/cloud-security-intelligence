@@ -1,6 +1,6 @@
 
 "use client";
-
+import { apiRequest } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Cloud,
@@ -61,18 +61,13 @@ export default function Home() {
   async function loadAccounts() {
     try {
       setError("");
-
-      const response = await fetch(`${API_URL}/api/cloud-accounts`);
-
-      if (!response.ok) {
-        throw new Error("Unable to load cloud accounts.");
-      }
-
-      const data = await response.json();
+      const data = await apiRequest<{ accounts: CloudAccount[] }>(
+        "/cloud-accounts"
+      );
       setAccounts(data.accounts);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Something went wrong."
+        err instanceof Error ? err.message : "Unable to load cloud accounts."
       );
     } finally {
       setLoading(false);
@@ -90,17 +85,10 @@ export default function Home() {
     setError("");
 
     try {
-      const response = await fetch(`${API_URL}/api/cloud-accounts`, {
+      await apiRequest("/cloud-accounts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Registration failed.");
-      }
 
       setForm({
         name: "",
@@ -128,16 +116,9 @@ export default function Home() {
     try {
       setError("");
 
-      const response = await fetch(
-        `${API_URL}/api/cloud-accounts/${id}/deactivate`,
-        { method: "PATCH" }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Deactivation failed.");
-      }
+      await apiRequest(`/cloud-accounts/${id}/deactivate`, {
+        method: "PATCH",
+      });
 
       setSelectedAccount(null);
       await loadAccounts();
