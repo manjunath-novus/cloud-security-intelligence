@@ -64,6 +64,24 @@
 
 ## Application Screenshots
 
+### Cloud Accounts, CSPM Scanner & Finding Lifecycle (`X-Organization-Id` Required)
+
+| Method | Endpoint | Role | Description |
+|---|---|---|---|
+| `GET` | `/api/cloud-accounts` | Any Member | Lists cloud accounts for active organization |
+| `POST` | `/api/cloud-accounts` | `OWNER` / `ADMIN` | Registers a new Azure, AWS, or GCP account |
+| `PATCH` | `/api/cloud-accounts/{id}/deactivate` | `OWNER` / `ADMIN` | Deactivates a registered cloud account |
+| `POST` | `/api/security/scan/evaluate` | `OWNER` / `ADMIN` | Evaluates Azure resources against CSPM rules and scores risk |
+| `GET` | `/api/security/findings` | Any Member | Lists persisted security findings for active organization |
+| `PATCH` | `/api/security/findings/{id}/acknowledge` | `OWNER` / `ADMIN` | Transitions an `OPEN` finding to `ACKNOWLEDGED` and logs audit event |
+| `PATCH` | `/api/security/findings/{id}/resolve` | `OWNER` / `ADMIN` | Transitions a finding to `RESOLVED` with timestamp and audit event |
+| `GET` | `/api/security/findings/{id}/events` | Any Member | Retrieves chronological `SecurityFindingEvent` audit trail |
+| `GET` | `/api/security/summary` | Any Member | Returns organization-wide finding counts by status and open severity |
+| `POST` | `/api/iam/risk/scan` | `OWNER` / `ADMIN` | Scans cloud identities & role assignments for privilege escalation, wildcard actions, missing MFA, and stale service principals |
+| `POST` | `/api/iam/remediations` | Any Member | Submits an IAM remediation request (`PENDING_APPROVAL`) |
+| `PATCH` | `/api/iam/remediations/{id}/review` | `OWNER` / `ADMIN` | Approves or rejects a pending IAM remediation request |
+| `POST` | `/api/iam/remediations/{id}/verify` | `OWNER` / `ADMIN` | Marks an approved remediation as `VERIFIED` |
+
 ### Cloud Account Management
 
 Manage registered cloud environments and monitor account status through the application workspace.
