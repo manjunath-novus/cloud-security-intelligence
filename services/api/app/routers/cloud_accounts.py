@@ -1,0 +1,117 @@
+import secrets
+from typing import Annotated, Literal
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DbSession
+from app.core.database import get_db
+from app.core.security import TenantContext, require_organization, require_organization_admin
+from app.models import CloudAccount
+
+router = APIRouter(prefix="/api/cloud-accounts", tags=["Cloud Accounts"])
+
+
+class CreateCloudAccountRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    provider: Literal["AZURE", "AWS", "GCP"]
+    accountId: str = Field(min_length=1, max_length=150)
+    environment: Literal["development", "staging", "production"] = "development"
+    region: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+def serialize_account(account: CloudAccount) -> dict:
+    return {
+        "id": account.id,
+        "organizationId": account.organizationId,
+        "name": account.name,
+        "provider": account.provider,
+        "accountId": account.accountId,
+        "environment": account.environment,
+        "region": account.region,
+        "isActive": account.isActive,
+    }
+
+
+@router.get("")
+def list_cloud_accounts(
+    tenant: Annotated[TenantContext, Depends(require_organization)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    accounts = db.scalars(
+        select(CloudAccount)
+        .where(CloudAccount.organizationId == tenant.organization.id)
+        .order_by(CloudAccount.createdAt.desc())
+    ).all()
+
+    return {
+        "count": len(accounts),
+        "accounts": [serialize_account(acc) for acc in accounts],
+    }
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_cloud_account(
+    payload: CreateCloudAccountRequest,
+    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    existing = db.scalar(
+        select(CloudAccount).where(
+            CloudAccount.organizationId == tenant.organization.id,
+            CloudAccount.provider == payload.provider,
+            CloudAccount.accountId == payload.accountId.strip(),
+        )
+    )
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This cloud account is already registered.",
+        )
+
+    account = CloudAccount(
+        id=secrets.token_hex(16),
+        organizationId=tenant.organization.id,
+        name=payload.name.strip(),
+        provider=payload.provider,
+        accountId=payload.accountId.strip(),
+        environment=payload.environment,
+        region=payload.region.strip() if payload.region else None,
+        isActive=True,
+    )
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+
+    return {
+        "message": "Cloud account registered successfully.",
+        "account": serialize_account(account),
+    }
+
+
+@router.patch("/{account_id}/deactivate")
+def deactivate_cloud_account(
+    account_id: str,
+    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    account = db.scalar(
+        select(CloudAccount).where(
+            CloudAccount.id == account_id,
+            CloudAccount.organizationId == tenant.organization.id,
+        )
+    )
+    if not account:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cloud account not found.")
+    if not account.isActive:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cloud account is already inactive.",
+        )
+
+    account.isActive = False
+    db.commit()
+    db.refresh(account)
+    return {
+        "message": "Cloud account deactivated successfully.",
+        "account": serialize_account(account),
+    }
