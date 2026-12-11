@@ -1,1 +1,2 @@
 - Re-verified tenant isolation and RBAC enforcement across security and IAM routes. 
+- Verified frontend API client cookie credential forwarding and X-Organization-Id tenant header injection. 
