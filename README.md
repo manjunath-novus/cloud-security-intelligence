@@ -1,3 +1,17 @@
+# Cloud Security Intelligence (CSPM & IAM Risk Platform)
+
+Multi-tenant **Cloud Security Posture Management (CSPM)** and **IAM Risk Intelligence** platform built with **Python (FastAPI)**, **SQLAlchemy**, **PostgreSQL**, and **Next.js**.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Web[Next.js Dashboard\napps/web] -->|HttpOnly Cookie + X-Organization-Id| API[Python FastAPI Backend\nservices/api]
+    API --> Auth[Auth & Tenant RBAC\nOWNER / ADMIN / ANALYST / VIEWER]
+    API --> Scanner[Azure CSPM Rules Engine\nAZ-STORAGE / AZ-NSG / AZ-DISK / AZ-KV]
+    API --> DB[(PostgreSQL)]
+    Actions[GitHub Actions\nDaily CISA KEV Sync] --> Intel[docs/threat-intel/]
+    
 # Cloud Security Intelligence
 
 <p align="center">

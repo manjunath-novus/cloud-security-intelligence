@@ -1,16 +1,14 @@
 {
   "name": "cloud-security-intelligence",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "workspaces": [
-    "apps/*",
+    "apps/web",
     "packages/*"
   ],
   "scripts": {
     "dev": "npm run dev --workspace=apps/web",
-    "dev:api": "npm run dev --workspace=apps/api"
-  },
-  "dependencies": {
-    "zod": "^4.6.7"
+    "dev:api": "services\\api\\.venv\\Scripts\\uvicorn app.main:app --app-dir services/api --reload --port 5000",
+    "test:api": "set PYTHONPATH=services\\api && services\\api\\.venv\\Scripts\\pytest services\\api\\tests"
   }
 }
