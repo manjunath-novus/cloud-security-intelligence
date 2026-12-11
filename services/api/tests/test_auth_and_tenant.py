@@ -1,34 +1,8 @@
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from app.core.config import settings
-from app.core.database import Base, get_db
-from app.main import app
 from app.models import OrganizationMembership, OrganizationRole
 
-engine = create_engine(
-    "sqlite:///:memory:",
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base.metadata.create_all(bind=engine)
 
-
-def override_get_db():
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-app.dependency_overrides[get_db] = override_get_db
-client = TestClient(app)
-
-
-def test_bootstrap_auth_and_tenant_rbac_flow() -> None:
+def test_bootstrap_auth_and_tenant_rbac_flow(client, db_session) -> None:
     settings.initial_owner_setup_key = "s" * 32
 
     # 1. Bootstrap initial owner + organization
@@ -68,11 +42,10 @@ def test_bootstrap_auth_and_tenant_rbac_flow() -> None:
     assert create_res.json()["account"]["provider"] == "AZURE"
 
     # 5. Downgrade role to VIEWER and verify write access is blocked with 403
-    with TestingSessionLocal() as db:
-        membership = db.query(OrganizationMembership).first()
-        assert membership is not None
-        membership.role = OrganizationRole.VIEWER
-        db.commit()
+    membership = db_session.query(OrganizationMembership).first()
+    assert membership is not None
+    membership.role = OrganizationRole.VIEWER
+    db_session.commit()
 
     forbidden_res = client.post(
         "/api/cloud-accounts",
