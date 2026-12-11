@@ -8,3 +8,4 @@ dist/
 coverage/cloudsec_backup.dump 
 .venv/ 
 __pycache__/ 
+*.dump  
