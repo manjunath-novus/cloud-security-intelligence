@@ -14,6 +14,14 @@ from app.models import (
     SecurityFinding,
     SecuritySeverity,
 )
+from app.models import (
+    CloudAccount,
+    CloudResource,
+    FindingStatus,
+    SecurityFinding,
+    SecurityFindingEvent,
+    SecuritySeverity,
+)
 
 router = APIRouter(prefix="/api/security", tags=["CSPM Scanner & Findings"])
 
@@ -232,4 +240,157 @@ def list_security_findings(
             }
             for f in findings
         ],
+    }
+
+class FindingTransitionRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+def _get_tenant_finding(db: DbSession, finding_id: str, organization_id: str) -> SecurityFinding:
+    stmt = (
+        select(SecurityFinding)
+        .join(CloudResource, SecurityFinding.cloudResourceId == CloudResource.id)
+        .join(CloudAccount, CloudResource.cloudAccountId == CloudAccount.id)
+        .where(
+            SecurityFinding.id == finding_id,
+            CloudAccount.organizationId == organization_id,
+        )
+    )
+    finding = db.scalar(stmt)
+    if not finding:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Security finding not found.")
+    return finding
+
+
+@router.patch("/findings/{finding_id}/acknowledge")
+def acknowledge_finding(
+    finding_id: str,
+    payload: FindingTransitionRequest,
+    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict[str, Any]:
+    finding = _get_tenant_finding(db, finding_id, tenant.organization.id)
+    if finding.status != FindingStatus.OPEN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot acknowledge finding in '{finding.status.value}' state.",
+        )
+
+    prev_status = finding.status
+    finding.status = FindingStatus.ACKNOWLEDGED
+    event = SecurityFindingEvent(
+        id=secrets.token_hex(16),
+        securityFindingId=finding.id,
+        actorUserId=tenant.user.id,
+        previousStatus=prev_status,
+        newStatus=FindingStatus.ACKNOWLEDGED,
+        note=payload.note,
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(finding)
+
+    return {
+        "finding": {
+            "id": finding.id,
+            "ruleId": finding.ruleId,
+            "status": finding.status.value,
+        }
+    }
+
+
+@router.patch("/findings/{finding_id}/resolve")
+def resolve_finding(
+    finding_id: str,
+    payload: FindingTransitionRequest,
+    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict[str, Any]:
+    finding = _get_tenant_finding(db, finding_id, tenant.organization.id)
+    if finding.status == FindingStatus.RESOLVED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Security finding is already resolved.",
+        )
+
+    prev_status = finding.status
+    finding.status = FindingStatus.RESOLVED
+    finding.resolvedAt = datetime.now(timezone.utc)
+    event = SecurityFindingEvent(
+        id=secrets.token_hex(16),
+        securityFindingId=finding.id,
+        actorUserId=tenant.user.id,
+        previousStatus=prev_status,
+        newStatus=FindingStatus.RESOLVED,
+        note=payload.note,
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(finding)
+
+    return {
+        "finding": {
+            "id": finding.id,
+            "ruleId": finding.ruleId,
+            "status": finding.status.value,
+            "resolvedAt": finding.resolvedAt.isoformat(),
+        }
+    }
+
+
+@router.get("/findings/{finding_id}/events")
+def list_finding_audit_events(
+    finding_id: str,
+    tenant: Annotated[TenantContext, Depends(require_organization)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict[str, Any]:
+    finding = _get_tenant_finding(db, finding_id, tenant.organization.id)
+    events = db.scalars(
+        select(SecurityFindingEvent)
+        .where(SecurityFindingEvent.securityFindingId == finding.id)
+        .order_by(SecurityFindingEvent.createdAt.asc())
+    ).all()
+
+    return {
+        "findingId": finding.id,
+        "count": len(events),
+        "events": [
+            {
+                "id": e.id,
+                "actorUserId": e.actorUserId,
+                "previousStatus": e.previousStatus.value,
+                "newStatus": e.newStatus.value,
+                "note": e.note,
+            }
+            for e in events
+        ],
+    }
+
+
+@router.get("/summary")
+def get_posture_summary(
+    tenant: Annotated[TenantContext, Depends(require_organization)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict[str, Any]:
+    stmt = (
+        select(SecurityFinding)
+        .join(CloudResource, SecurityFinding.cloudResourceId == CloudResource.id)
+        .join(CloudAccount, CloudResource.cloudAccountId == CloudAccount.id)
+        .where(CloudAccount.organizationId == tenant.organization.id)
+    )
+    findings = db.scalars(stmt).all()
+
+    by_status = {"OPEN": 0, "ACKNOWLEDGED": 0, "RESOLVED": 0}
+    by_severity = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFORMATIONAL": 0}
+
+    for f in findings:
+        by_status[f.status.value] += 1
+        if f.status != FindingStatus.RESOLVED:
+            by_severity[f.severity.value] += 1
+
+    return {
+        "organizationId": tenant.organization.id,
+        "totalFindings": len(findings),
+        "byStatus": by_status,
+        "openBySeverity": by_severity,
     }

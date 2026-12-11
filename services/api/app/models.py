@@ -264,3 +264,20 @@ class IamRemediationRequest(Base):
     reviewNotes: Mapped[str | None] = mapped_column(Text, nullable=True)
     verifiedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class SecurityFindingEvent(Base):
+    __tablename__ = "SecurityFindingEvent"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    securityFindingId: Mapped[str] = mapped_column(
+        String, ForeignKey("SecurityFinding.id", ondelete="CASCADE"), nullable=False
+    )
+    actorUserId: Mapped[str] = mapped_column(String, ForeignKey("User.id"), nullable=False)
+    previousStatus: Mapped[FindingStatus] = mapped_column(
+        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=False
+    )
+    newStatus: Mapped[FindingStatus] = mapped_column(
+        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=False
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
