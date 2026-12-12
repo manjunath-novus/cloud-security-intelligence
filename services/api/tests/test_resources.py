@@ -154,3 +154,13 @@ def test_resources_pagination_and_filters(client, db_session) -> None:
         assert len(items) <= 1
     assert client.get("/api/resources?page=0" + chr(38) + "limit=10", headers=headers).status_code == 422
     assert client.get("/api/resources?limit=101", headers=headers).status_code == 422
+
+
+def test_resources_list_empty_filter_returns_zero_total(client, db_session) -> None:
+    org, user, _ = _create_org_and_user(db_session, suffix="empty")
+    _login_as(client, user)
+    resp = client.get("/api/resources?provider=AWS&search=does-not-exist", headers={"X-Organization-Id": org.id})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["items"] == []
+    assert data["pagination"]["total"] == 0
