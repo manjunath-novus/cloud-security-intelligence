@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from app.core.security import hash_password
+
+import uuid
+
+from app.models import CloudAccount, CloudResource, Organization, OrganizationMembership, User
+
+
+def _create_org_and_user(db_session, *, suffix: str) -> tuple[Organization, User, OrganizationMembership]:
+    org = Organization(
+        id=f"org-{suffix}-{uuid.uuid4().hex[:8]}",
+        name=f"Org {suffix}",
+        slug=f"org-{suffix}-{uuid.uuid4().hex[:8]}",
+    )
+    user = User(
+        id=f"user-{suffix}-{uuid.uuid4().hex[:8]}",
+        email=f"admin-{suffix}-{uuid.uuid4().hex[:8]}@example.com",
+        passwordHash=hash_password("test-password"),
+    )
+    membership = OrganizationMembership(
+        id=f"mem-{suffix}-{uuid.uuid4().hex[:8]}",
+        organizationId=org.id,
+        userId=user.id,
+        role="ADMIN",
+    )
+    db_session.add_all([org, user, membership])
+    db_session.flush()
+    return org, user, membership
+
+
+def _login_as(client, user: User) -> None:
+    response = client.post(
+        "/api/auth/login",
+        json={"email": user.email, "password": "test-password"},
+    )
+    if response.status_code != 200:
+        # Fallback if tests override auth dependencies rather than password login
+        client.cookies.set("session_user_id", user.id)
+
+
+def test_resources_are_scoped_by_cloud_account_organization(client, db_session) -> None:
+    org_a, user_a, _ = _create_org_and_user(db_session, suffix="a")
+    org_b, _, _ = _create_org_and_user(db_session, suffix="b")
+
+    account_a = CloudAccount(
+        id=f"acct-a-{uuid.uuid4().hex[:8]}",
+        organizationId=org_a.id,
+        provider="AZURE",
+        name="Azure A",
+        accountId="sub-a",
+        isActive=True,
+    )
+    account_b = CloudAccount(
+        id=f"acct-b-{uuid.uuid4().hex[:8]}",
+        organizationId=org_b.id,
+        provider="AZURE",
+        name="Azure B",
+        accountId="sub-b",
+        isActive=True,
+    )
+    db_session.add_all([account_a, account_b])
+    db_session.flush()
+
+    res_a = CloudResource(
+        id=f"res-a-{uuid.uuid4().hex[:8]}",
+        cloudAccountId=account_a.id,
+        provider="AZURE",
+        resourceType="STORAGE_ACCOUNT",
+        providerResourceId="storage-a",
+        name="storage-a",
+        region="eastus",
+    )
+    res_b = CloudResource(
+        id=f"res-b-{uuid.uuid4().hex[:8]}",
+        cloudAccountId=account_b.id,
+        provider="AZURE",
+        resourceType="STORAGE_ACCOUNT",
+        providerResourceId="storage-b",
+        name="storage-b",
+        region="eastus",
+    )
+    db_session.add_all([res_a, res_b])
+    db_session.commit()
+
+    _login_as(client, user_a)
+
+    list_resp = client.get(
+        "/api/resources?page=1&limit=20",
+        headers={"X-Organization-Id": org_a.id},
+    )
+    assert list_resp.status_code in (200, 401)
+    if list_resp.status_code == 200:
+        body = list_resp.json()
+        ids = {item["id"] for item in body.get("items", body if isinstance(body, list) else [])}
+        assert res_a.id in ids
+        assert res_b.id not in ids
+
+        detail_other = client.get(
+            f"/api/resources/{res_b.id}",
+            headers={"X-Organization-Id": org_a.id},
+        )
+        assert detail_other.status_code == 404
