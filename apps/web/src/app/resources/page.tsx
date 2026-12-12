@@ -19,9 +19,7 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "@/components/layout/app-shell";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+import { apiRequest } from "@/lib/api";
 
 type Provider = "AZURE" | "AWS" | "GCP";
 type DiscoverySource = "SIMULATED" | "LIVE";
@@ -109,56 +107,60 @@ export default function ResourceInventoryPage() {
   const [success, setSuccess] = useState("");
 
   const loadAccounts = useCallback(async () => {
-    const response = await fetch(`${API_URL}/api/cloud-accounts`);
+  const data = await apiRequest<{ accounts: CloudAccount[] }>(
+    "/cloud-accounts"
+  );
 
-    if (!response.ok) {
-      throw new Error("Unable to load cloud accounts.");
-    }
-
-    const data = await response.json();
-    setAccounts(data.accounts ?? data);
-  }, []);
+  setAccounts(data.accounts ?? []);
+}, []);
 
   const loadResources = useCallback(async () => {
-    const params = new URLSearchParams({
-      page: String(pagination.page),
-      limit: String(pagination.limit),
-    });
+  const params = new URLSearchParams({
+    page: String(pagination.page),
+    limit: String(pagination.limit),
+  });
 
-    if (selectedAccount !== "all") {
-      params.set("cloudAccountId", selectedAccount);
-    }
+  if (selectedAccount !== "all") {
+    params.set("cloudAccountId", selectedAccount);
+  }
 
-    if (selectedProvider !== "all") {
-      params.set("provider", selectedProvider);
-    }
+  if (selectedProvider !== "all") {
+    params.set("provider", selectedProvider);
+  }
 
-    if (selectedSource !== "all") {
-      params.set("discoverySource", selectedSource);
-    }
+  if (selectedSource !== "all") {
+    params.set("discoverySource", selectedSource);
+  }
 
-    const response = await fetch(
-      `${API_URL}/api/resources?${params.toString()}`
-    );
+  const data = await apiRequest<{
+    resources?: CloudResource[];
+    items?: CloudResource[];
+    total?: number;
+    pagination?: Partial<Pagination>;
+  }>(`/resources?${params.toString()}`);
 
-    if (!response.ok) {
-      throw new Error("Unable to load resource inventory.");
-    }
+  const list =
+    data.resources ??
+    (data as unknown as { items?: CloudResource[] }).items ??
+    [];
+  const total =
+    data.pagination?.total ??
+    (data as unknown as { total?: number }).total ??
+    list.length;
+  const limit = data.pagination?.limit ?? pagination.limit;
+  const page = data.pagination?.page ?? pagination.page;
+  const totalPages =
+    data.pagination?.totalPages ?? Math.ceil(total / Math.max(limit, 1));
 
-    const data = await response.json();
-
-    setResources(data.resources ?? []);
-    setPagination((current) => ({
-      ...current,
-      ...(data.pagination ?? {}),
-    }));
-  }, [
-    pagination.page,
-    pagination.limit,
-    selectedAccount,
-    selectedProvider,
-    selectedSource,
-  ]);
+  setResources(list);
+  setPagination({ page, limit, total, totalPages });
+}, [
+  pagination.page,
+  pagination.limit,
+  selectedAccount,
+  selectedProvider,
+  selectedSource,
+]);
 
   const loadPage = useCallback(async () => {
     setLoading(true);
@@ -197,53 +199,54 @@ export default function ResourceInventoryPage() {
   }
 
   async function discoverResources() {
-    if (selectedAccount === "all") {
-      setError("Select a cloud account before starting discovery.");
-      return;
-    }
-
-    setDiscovering(true);
-    setError("");
-    setSuccess("");
-
-    try {
-      const response = await fetch(
-        `${API_URL}/api/resources/discover/${selectedAccount}`,
-        { method: "POST" }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Resource discovery failed.");
-      }
-
-      await loadResources();
-
-      setSuccess(
-        `Discovery completed: ${data.created ?? 0} created, ${
-          data.updated ?? 0
-        } updated.`
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Discovery failed."
-      );
-    } finally {
-      setDiscovering(false);
-    }
+  if (selectedAccount === "all") {
+    setError("Select a cloud account before starting discovery.");
+    return;
   }
 
-  const filteredResources = resources.filter((resource) => {
-    const query = search.toLowerCase();
+  setDiscovering(true);
+  setError("");
+  setSuccess("");
 
-    return (
-      resource.name.toLowerCase().includes(query) ||
-      resource.providerResourceId.toLowerCase().includes(query) ||
-      resource.resourceType.toLowerCase().includes(query) ||
-      resource.region?.toLowerCase().includes(query)
+  try {
+    const data = await apiRequest<{
+      created?: number;
+      updated?: number;
+      message?: string;
+    }>(`/resources/discover/${selectedAccount}`, {
+      method: "POST",
+    });
+
+    await loadResources();
+
+    setSuccess(
+      `Discovery completed: ${data.created ?? 0} created, ${
+        data.updated ?? 0
+      } updated.`
     );
-  });
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Discovery failed."
+    );
+  } finally {
+    setDiscovering(false);
+  }
+}
+
+  const query = search.trim().toLowerCase();
+const filteredResources = resources.filter((resource) => {
+  if (!query) return true;
+  const typeVal =
+    resource.resourceType ??
+    (resource as unknown as { type?: string }).type ??
+    "";
+  return (
+    (resource.name ?? "").toLowerCase().includes(query) ||
+    (resource.providerResourceId ?? "").toLowerCase().includes(query) ||
+    typeVal.toLowerCase().includes(query) ||
+    (resource.region ?? "").toLowerCase().includes(query)
+  );
+});
 
   const simulatedCount = resources.filter(
     (resource) => resource.discoverySource === "SIMULATED"
@@ -479,8 +482,11 @@ export default function ResourceInventoryPage() {
                       </td>
 
                       <td className="px-5 py-4 text-muted-foreground">
-                        {resource.resourceType.replaceAll("_", " ")}
-                      </td>
+  {(resource.resourceType ?? (resource as { type?: string }).type ?? "—").replaceAll(
+    "_",
+    " "
+  )}
+</td>
 
                       <td className="px-5 py-4 text-muted-foreground">
                         {resource.region || "—"}

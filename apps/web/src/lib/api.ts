@@ -1,5 +1,4 @@
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
 
 const ACTIVE_ORG_STORAGE_KEY = "csi_active_organization_id";
 
@@ -56,7 +55,12 @@ export async function apiRequest<T>(
     ...requestOptions
   } = options;
 
-  const url = new URL(`/api${path}`, API_URL);
+  const url = new URL(
+  `/api${path}`,
+  typeof window !== "undefined"
+    ? window.location.origin
+    : "http://localhost:3000"
+);
 
   if (params) {
     Object.entries(params).forEach(([key, value]) => {
@@ -89,7 +93,9 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     throw new Error(
-      data?.error || `API request failed with status ${response.status}`
+      data?.error ||
+      data?.message ||
+      `API request failed with status ${response.status}`
     );
   }
 

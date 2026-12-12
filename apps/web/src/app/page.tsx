@@ -20,6 +20,7 @@ import {
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { apiRequest } from "@/lib/api";
 
 type CloudAccount = {
   id: string;
@@ -32,8 +33,7 @@ type CloudAccount = {
   createdAt: string;
 };
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
 
 const providerNames: Record<CloudAccount["provider"], string> = {
   AZURE: "Microsoft Azure",
@@ -59,94 +59,77 @@ export default function Home() {
   });
 
   async function loadAccounts() {
-    try {
-      setError("");
+  try {
+    setError("");
 
-      const response = await fetch(`${API_URL}/api/cloud-accounts`);
+    const data = await apiRequest<{ accounts: CloudAccount[] }>(
+      "/cloud-accounts"
+    );
 
-      if (!response.ok) {
-        throw new Error("Unable to load cloud accounts.");
-      }
-
-      const data = await response.json();
-      setAccounts(data.accounts);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Something went wrong."
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+    setAccounts(data.accounts);
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Something went wrong."
+    );
+  } finally {
+    setLoading(false);
+    setRefreshing(false);
   }
+}
 
   useEffect(() => {
     loadAccounts();
   }, []);
 
   async function registerAccount(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setSubmitting(true);
-    setError("");
+  e.preventDefault();
+  setSubmitting(true);
+  setError("");
 
-    try {
-      const response = await fetch(`${API_URL}/api/cloud-accounts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
+  try {
+    await apiRequest("/cloud-accounts", {
+      method: "POST",
+      body: JSON.stringify(form),
+    });
 
-      const data = await response.json();
+    setForm({
+      name: "",
+      provider: "AZURE",
+      accountId: "",
+      environment: "development",
+      region: "",
+    });
 
-      if (!response.ok) {
-        throw new Error(data.error || "Registration failed.");
-      }
-
-      setForm({
-        name: "",
-        provider: "AZURE",
-        accountId: "",
-        environment: "development",
-        region: "",
-      });
-
-      await loadAccounts();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Registration failed."
-      );
-    } finally {
-      setSubmitting(false);
-    }
+    await loadAccounts();
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Registration failed."
+    );
+  } finally {
+    setSubmitting(false);
   }
+}
 
   async function deactivateAccount(id: string) {
-    if (!window.confirm("Deactivate this account in the application?")) {
-      return;
-    }
-
-    try {
-      setError("");
-
-      const response = await fetch(
-        `${API_URL}/api/cloud-accounts/${id}/deactivate`,
-        { method: "PATCH" }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Deactivation failed.");
-      }
-
-      setSelectedAccount(null);
-      await loadAccounts();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Deactivation failed."
-      );
-    }
+  if (!window.confirm("Deactivate this account in the application?")) {
+    return;
   }
+
+  try {
+    setError("");
+
+    await apiRequest(`/cloud-accounts/${id}/deactivate`, {
+      method: "PATCH",
+    });
+
+    setSelectedAccount(null);
+    await loadAccounts();
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Deactivation failed."
+    );
+  }
+}
 
   function refreshAccounts() {
     setRefreshing(true);

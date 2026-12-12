@@ -22,8 +22,9 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "@/components/layout/app-shell";
+import { apiRequest } from "@/lib/api";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
 
 type Provider = "AZURE" | "AWS" | "GCP";
 type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFORMATIONAL";
@@ -216,53 +217,57 @@ export default function SecurityFindingsPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
 
   const loadAccounts = useCallback(async (signal?: AbortSignal) => {
-    const response = await fetch(`${API_URL}/api/cloud-accounts`, { signal });
-    if (!response.ok) throw new Error("Unable to load cloud accounts.");
-    const data = await response.json();
-    setAccounts(data.accounts ?? data ?? []);
-  }, []);
+  const data = await apiRequest<{ accounts: CloudAccount[] }>(
+    "/cloud-accounts",
+    { signal }
+  );
+
+  setAccounts(data.accounts ?? []);
+}, []);
 
   const loadFindings = useCallback(async (signal?: AbortSignal) => {
-    const params = new URLSearchParams({
-      page: String(pagination.page),
-      limit: String(pagination.limit),
-    });
+  const params = new URLSearchParams({
+    page: String(pagination.page),
+    limit: String(pagination.limit),
+  });
 
-    if (search.trim()) params.set("search", search.trim());
-    if (severity !== "all") params.set("severity", severity);
-    if (status !== "all") params.set("status", status);
-    if (provider !== "all") params.set("provider", provider);
-    if (resourceType !== "all") params.set("resourceType", resourceType);
-    if (accountId !== "all") params.set("cloudAccountId", accountId);
+  if (search.trim()) params.set("search", search.trim());
+  if (severity !== "all") params.set("severity", severity);
+  if (status !== "all") params.set("status", status);
+  if (provider !== "all") params.set("provider", provider);
+  if (resourceType !== "all") params.set("resourceType", resourceType);
+  if (accountId !== "all") params.set("cloudAccountId", accountId);
 
-    const response = await fetch(`${API_URL}/api/security/findings?${params.toString()}`, {
-      signal,
-      cache: "no-store",
-    });
+  const data = await apiRequest<{
+    findings: SecurityFinding[];
+    pagination?: Partial<Pagination>;
+  }>(`/security/findings?${params.toString()}`, {
+    signal,
+  });
 
-    if (!response.ok) {
-      let message = "Unable to retrieve security findings.";
-      try {
-        const body = await response.json();
-        message = body.message || message;
-      } catch {
-        // Keep the safe fallback message when the response is not JSON.
-      }
-      throw new Error(message);
-    }
+  const nextFindings = data.findings ?? [];
 
-    const data = await response.json();
-    const nextFindings: SecurityFinding[] = data.findings ?? [];
-    setFindings(nextFindings);
-    setPagination((current) => ({
-      ...current,
-      ...(data.pagination ?? {}),
-    }));
-    setSelectedFinding((current) => {
-      if (!current) return current;
-      return nextFindings.find((item) => item.id === current.id) ?? null;
-    });
-  }, [accountId, pagination.limit, pagination.page, provider, resourceType, search, severity, status]);
+  setFindings(nextFindings);
+
+  setPagination((current) => ({
+    ...current,
+    ...(data.pagination ?? {}),
+  }));
+
+  setSelectedFinding((current) => {
+    if (!current) return current;
+    return nextFindings.find((item) => item.id === current.id) ?? null;
+  });
+}, [
+  accountId,
+  pagination.limit,
+  pagination.page,
+  provider,
+  resourceType,
+  search,
+  severity,
+  status,
+]);
 
   const loadPage = useCallback(async (signal?: AbortSignal) => {
     setError("");
@@ -359,49 +364,46 @@ export default function SecurityFindingsPage() {
   }
 
   async function runScan() {
-    if (accountId === "all") {
-      setError("Select a cloud account before starting a security scan.");
-      return;
-    }
-
-    setScanning(true);
-    setError("");
-    setSuccess("");
-
-    try {
-      const response = await fetch(`${API_URL}/api/security/scan/${accountId}`, {
-        method: "POST",
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Security scan failed.");
-
-      await loadFindings();
-      setSuccess(
-        `Scan completed for ${data.accountName || "the selected account"}. ` +
-          `${data.resourcesScanned ?? 0} resources scanned; ` +
-          `${data.findingsCreated ?? 0} findings created and ` +
-          `${data.findingsUpdated ?? 0} updated.`,
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Security scan failed.");
-    } finally {
-      setScanning(false);
-    }
+  if (accountId === "all") {
+    setError("Select a cloud account before starting a security scan.");
+    return;
   }
-    async function loadFindingHistory(findingId: string) {
+
+  setScanning(true);
+  setError("");
+  setSuccess("");
+
+  try {
+    const data = await apiRequest<{
+      accountName?: string;
+      resourcesScanned?: number;
+      findingsCreated?: number;
+      findingsUpdated?: number;
+    }>(`/security/scan/${accountId}`, {
+      method: "POST",
+    });
+
+    await loadFindings();
+
+    setSuccess(
+      `Scan completed for ${data.accountName || "the selected account"}. ` +
+        `${data.resourcesScanned ?? 0} resources scanned; ` +
+        `${data.findingsCreated ?? 0} findings created and ` +
+        `${data.findingsUpdated ?? 0} updated.`
+    );
+  } catch (err) {
+    setError(err instanceof Error ? err.message : "Security scan failed.");
+  } finally {
+    setScanning(false);
+  }
+}
+  async function loadFindingHistory(findingId: string) {
   setHistoryLoading(true);
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/security/findings/${findingId}/history`,
-      { cache: "no-store" }
+    const data = await apiRequest<FindingHistory>(
+      `/security/findings/${findingId}/history`
     );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || "Unable to load finding history.");
-    }
 
     setHistory(data);
   } catch (err) {
@@ -420,16 +422,10 @@ async function acknowledgeFinding(findingId: string) {
   setSuccess("");
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/security/findings/${findingId}/acknowledge`,
+    await apiRequest(
+      `/security/findings/${findingId}/acknowledge`,
       { method: "PATCH" }
     );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || "Unable to acknowledge finding.");
-    }
 
     await loadFindings();
     await loadFindingHistory(findingId);
@@ -453,22 +449,13 @@ async function resolveFinding(
   setSuccess("");
 
   try {
-    const response = await fetch(
-      `${API_URL}/api/security/findings/${findingId}/resolve`,
+    await apiRequest(
+      `/security/findings/${findingId}/resolve`,
       {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
         body: JSON.stringify({ resolutionNote }),
       }
     );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || "Unable to resolve finding.");
-    }
 
     await loadFindings();
     await loadFindingHistory(findingId);
