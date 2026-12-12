@@ -220,6 +220,9 @@ def discover_resources(
                 kwargs["discoverySource"] = "simulated"
             if hasattr(CloudResource, "metadataJson"):
                 kwargs["metadataJson"] = item["metadataJson"]
+            kwargs.setdefault("provider", account.provider)
+            if not kwargs.get("provider"):
+                kwargs["provider"] = account.provider
             resource = CloudResource(**kwargs)
             db.add(resource)
             upserted.append(resource)

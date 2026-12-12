@@ -164,3 +164,16 @@ def test_resources_list_empty_filter_returns_zero_total(client, db_session) -> N
     data = resp.json()
     assert data["items"] == []
     assert data["pagination"]["total"] == 0
+
+
+def test_resources_discover_inactive_account_populates_provider(client, db_session) -> None:
+    org, user, _ = _create_org_and_user(db_session, suffix="inactive-provider")
+    acct = CloudAccount(id=f"acct-off-{uuid.uuid4().hex[:8]}", organizationId=org.id, provider="AZURE", name="Azure Off", accountId="sub-off", isActive=False)
+    db_session.add(acct)
+    db_session.commit()
+    _login_as(client, user)
+    resp = client.post(f"/api/resources/discover/{acct.id}", headers={"X-Organization-Id": org.id})
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert items
+    assert all(item["provider"] == "AZURE" for item in items)
