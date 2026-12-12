@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
@@ -7,7 +6,6 @@ import {
   Database,
   RefreshCw,
   Plus,
-  ArrowUpRight,
   CheckCircle2,
   CircleAlert,
   Server,
@@ -20,6 +18,7 @@ import {
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { apiRequest } from "@/lib/api";
 
 type CloudAccount = {
   id: string;
@@ -32,8 +31,10 @@ type CloudAccount = {
   createdAt: string;
 };
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+type AccountsResponse = {
+  accounts?: CloudAccount[];
+  items?: CloudAccount[];
+};
 
 const providerNames: Record<CloudAccount["provider"], string> = {
   AZURE: "Microsoft Azure",
@@ -62,14 +63,15 @@ export default function Home() {
     try {
       setError("");
 
-      const response = await fetch(`${API_URL}/api/cloud-accounts`);
+      const data = await apiRequest<AccountsResponse | CloudAccount[]>(
+        "/cloud-accounts"
+      );
 
-      if (!response.ok) {
-        throw new Error("Unable to load cloud accounts.");
+      if (Array.isArray(data)) {
+        setAccounts(data);
+      } else {
+        setAccounts(data.accounts ?? data.items ?? []);
       }
-
-      const data = await response.json();
-      setAccounts(data.accounts);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Something went wrong."
@@ -90,17 +92,10 @@ export default function Home() {
     setError("");
 
     try {
-      const response = await fetch(`${API_URL}/api/cloud-accounts`, {
+      await apiRequest<CloudAccount>("/cloud-accounts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Registration failed.");
-      }
 
       setForm({
         name: "",
@@ -128,16 +123,9 @@ export default function Home() {
     try {
       setError("");
 
-      const response = await fetch(
-        `${API_URL}/api/cloud-accounts/${id}/deactivate`,
-        { method: "PATCH" }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Deactivation failed.");
-      }
+      await apiRequest<unknown>(`/cloud-accounts/${id}/deactivate`, {
+        method: "PATCH",
+      });
 
       setSelectedAccount(null);
       await loadAccounts();
