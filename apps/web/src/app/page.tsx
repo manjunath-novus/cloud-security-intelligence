@@ -50,6 +50,7 @@ function formatApiError(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     if (err.status === 401) return "Session expired. Please sign in again.";
     if (err.status === 403) return "You do not have access to this organization. Switch organizations or contact an admin.";
+    if (err.status === 422) return err.message ? `Validation error: ${err.message}` : fallback;
     return err.message || fallback;
   }
   return err instanceof Error && err.message ? err.message : fallback;
@@ -82,9 +83,7 @@ function formatApiError(err: unknown, fallback: string): string {
         setAccounts(data.accounts ?? data.items ?? []);
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Something went wrong."
-      );
+      setError(formatApiError(err, "Something went wrong."));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -116,9 +115,7 @@ function formatApiError(err: unknown, fallback: string): string {
 
       await loadAccounts();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Registration failed."
-      );
+      setError(formatApiError(err, "Registration failed."));
     } finally {
       setSubmitting(false);
     }
@@ -139,9 +136,7 @@ function formatApiError(err: unknown, fallback: string): string {
       setSelectedAccount(null);
       await loadAccounts();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Deactivation failed."
-      );
+      setError(formatApiError(err, "Deactivation failed."));
     }
   }
 
