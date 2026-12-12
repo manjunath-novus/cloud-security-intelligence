@@ -18,7 +18,7 @@ import {
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 
 type CloudAccount = {
   id: string;
@@ -46,6 +46,15 @@ export default function Home() {
   const [accounts, setAccounts] = useState<CloudAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+function formatApiError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    if (err.status === 401) return "Session expired. Please sign in again.";
+    if (err.status === 403) return "You do not have access to this organization. Switch organizations or contact an admin.";
+    return err.message || fallback;
+  }
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [selectedAccount, setSelectedAccount] =
