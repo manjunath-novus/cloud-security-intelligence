@@ -177,3 +177,18 @@ def test_resources_discover_inactive_account_populates_provider(client, db_sessi
     items = resp.json()["items"]
     assert items
     assert all(item["provider"] == "AZURE" for item in items)
+
+
+def test_resources_discover_is_idempotent_on_repeat(client, db_session) -> None:
+    org, user, _ = _create_org_and_user(db_session, suffix="idempotent")
+    acct = CloudAccount(id=f"acct-idem-{uuid.uuid4().hex[:8]}", organizationId=org.id, provider="AZURE", name="Azure Idem", accountId="sub-idem", isActive=True)
+    db_session.add(acct)
+    db_session.commit()
+    _login_as(client, user)
+    headers = {"X-Organization-Id": org.id}
+    first = client.post(f"/api/resources/discover/{acct.id}", headers=headers)
+    second = client.post(f"/api/resources/discover/{acct.id}", headers=headers)
+    assert first.status_code == 200 and second.status_code == 200
+    first_ids = sorted(item["id"] for item in first.json()["items"])
+    second_ids = sorted(item["id"] for item in second.json()["items"])
+    assert first_ids and first_ids == second_ids
