@@ -281,9 +281,11 @@ def acknowledge_finding(
     event = SecurityFindingEvent(
         id=secrets.token_hex(16),
         securityFindingId=finding.id,
+        eventType="ACKNOWLEDGED",
+        fromStatus=prev_status,
+        toStatus=FindingStatus.ACKNOWLEDGED,
+        actorId=tenant.user.id,
         actorUserId=tenant.user.id,
-        previousStatus=prev_status,
-        newStatus=FindingStatus.ACKNOWLEDGED,
         note=payload.note,
     )
     db.add(event)
@@ -319,9 +321,11 @@ def resolve_finding(
     event = SecurityFindingEvent(
         id=secrets.token_hex(16),
         securityFindingId=finding.id,
+        eventType="RESOLVED",
+        fromStatus=prev_status,
+        toStatus=FindingStatus.RESOLVED,
+        actorId=tenant.user.id,
         actorUserId=tenant.user.id,
-        previousStatus=prev_status,
-        newStatus=FindingStatus.RESOLVED,
         note=payload.note,
     )
     db.add(event)
@@ -357,9 +361,10 @@ def list_finding_audit_events(
         "events": [
             {
                 "id": e.id,
+                "eventType": e.eventType,
                 "actorUserId": e.actorUserId,
-                "previousStatus": e.previousStatus.value,
-                "newStatus": e.newStatus.value,
+                "previousStatus": e.fromStatus.value if e.fromStatus else None,
+                "newStatus": e.toStatus.value if e.toStatus else None,
                 "note": e.note,
             }
             for e in events
