@@ -1,5 +1,3 @@
-
-
 const ACTIVE_ORG_STORAGE_KEY = "csi_active_organization_id";
 
 export type AuthUser = {
@@ -12,6 +10,18 @@ export type OrganizationSummary = {
   name: string;
   slug: string;
 };
+
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+
+  constructor(message: string, status: number, detail?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
 
 export function getActiveOrganizationId(): string | null {
   if (typeof window === "undefined") {
@@ -38,10 +48,46 @@ export function clearActiveOrganizationId(): void {
 }
 
 type ApiOptions = RequestInit & {
-  params?: Record<string, string>;
+  params?: Record<string, string | number | boolean | undefined | null>;
   organizationId?: string | null;
   skipOrganizationHeader?: boolean;
 };
+
+type FastApiValidationError = {
+  msg?: string;
+};
+
+type ErrorPayload = {
+  error?: string;
+  message?: string;
+  detail?: string | FastApiValidationError[] | unknown;
+};
+
+function extractErrorMessage(data: ErrorPayload | null, status: number): string {
+  if (typeof data?.error === "string" && data.error.trim()) {
+    return data.error;
+  }
+
+  if (typeof data?.detail === "string" && data.detail.trim()) {
+    return data.detail;
+  }
+
+  if (Array.isArray(data?.detail)) {
+    const joined = (data.detail as FastApiValidationError[])
+      .map((item) => item?.msg)
+      .filter((msg): msg is string => Boolean(msg))
+      .join("; ");
+    if (joined) {
+      return joined;
+    }
+  }
+
+  if (typeof data?.message === "string" && data.message.trim()) {
+    return data.message;
+  }
+
+  return `API request failed with status ${status}`;
+}
 
 export async function apiRequest<T>(
   path: string,
@@ -52,19 +98,23 @@ export async function apiRequest<T>(
     organizationId,
     skipOrganizationHeader = false,
     headers: customHeaders,
+    body,
     ...requestOptions
   } = options;
 
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const url = new URL(
-  `/api${path}`,
-  typeof window !== "undefined"
-    ? window.location.origin
-    : "http://localhost:3000"
-);
+    `/api${normalizedPath}`,
+    typeof window !== "undefined"
+      ? window.location.origin
+      : "http://localhost:3000"
+  );
 
   if (params) {
     Object.entries(params).forEach(([key, value]) => {
-      url.searchParams.set(key, value);
+      if (value !== undefined && value !== null) {
+        url.searchParams.set(key, String(value));
+      }
     });
   }
 
@@ -73,8 +123,11 @@ export async function apiRequest<T>(
       ? organizationId
       : getActiveOrganizationId();
 
+  const isFormData =
+    typeof FormData !== "undefined" && body instanceof FormData;
+
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(customHeaders as Record<string, string>),
   };
 
@@ -84,18 +137,23 @@ export async function apiRequest<T>(
 
   const response = await fetch(url.toString(), {
     ...requestOptions,
+    body,
     credentials: "include",
     headers,
     cache: "no-store",
   });
 
-  const data = await response.json().catch(() => null);
+  const data = (await response.json().catch(() => null)) as ErrorPayload | null;
 
   if (!response.ok) {
-    throw new Error(
-      data?.error ||
-      data?.message ||
-      `API request failed with status ${response.status}`
+    if (response.status === 401 && !skipOrganizationHeader) {
+      clearActiveOrganizationId();
+    }
+
+    throw new ApiError(
+      extractErrorMessage(data, response.status),
+      response.status,
+      data?.detail ?? data
     );
   }
 
