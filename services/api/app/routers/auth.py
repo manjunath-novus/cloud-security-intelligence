@@ -4,10 +4,12 @@ import hmac
 import re
 import secrets
 from typing import Annotated
+
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
+
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import (
@@ -70,23 +72,30 @@ def bootstrap_initial_owner(
     normalized_email = payload.email.strip().lower()
     slug_base = re.sub(r"[^a-z0-9]+", "-", payload.organizationName.strip().lower()).strip("-")
     slug = f"{slug_base}-{secrets.token_hex(4)}"
+    now = datetime.now(timezone.utc)
 
     user = User(
         id=secrets.token_hex(16),
         email=normalized_email,
         passwordHash=hash_password(payload.password),
         status=UserStatus.ACTIVE,
+        createdAt=now,
+        updatedAt=now,
     )
     organization = Organization(
         id=secrets.token_hex(16),
         name=payload.organizationName.strip(),
         slug=slug,
+        createdAt=now,
+        updatedAt=now,
     )
     membership = OrganizationMembership(
         id=secrets.token_hex(16),
         userId=user.id,
         organizationId=organization.id,
         role=OrganizationRole.OWNER,
+        createdAt=now,
+        updatedAt=now,
     )
 
     db.add_all([user, organization, membership])

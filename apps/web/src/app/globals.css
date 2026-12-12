@@ -1,6 +1,6 @@
 
 @import "tailwindcss";
-@import "tw-animate-css";
+/* @import "tw-animate-css"; */
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
@@ -129,6 +129,9 @@
 
 /* Tailwind CSS 4 theme tokens */
 
+/* Tailwind-specific at-rules are valid but may not be recognized by generic CSS linters. */
+/* css-lint disable: unknownAtRules */
+/* stylelint-disable at-rule-no-unknown */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -149,7 +152,6 @@
 
   --color-success: var(--success);
   --color-warning: var(--warning);
-  --color-danger: var(--danger);
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
@@ -218,6 +220,7 @@
 
   --radius-4xl: calc(var(--radius) * 2.6);
 }
+/* stylelint-enable at-rule-no-unknown */
 
 /* Base styles */
 
@@ -291,13 +294,13 @@ body {
 
 
 @layer base {
-  * {
+  *, *::before, *::after {
     @apply border-border outline-ring/50;
   }
   body {
     @apply bg-background text-foreground;
   }
   html {
-    @apply font-sans;
+    font-family: var(--font-geist-sans), sans-serif;
   }
 }

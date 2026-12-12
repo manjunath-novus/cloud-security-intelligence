@@ -270,14 +270,19 @@ class SecurityFindingEvent(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     securityFindingId: Mapped[str] = mapped_column(
-        String, ForeignKey("SecurityFinding.id", ondelete="CASCADE"), nullable=False
+        "findingId", String, ForeignKey("SecurityFinding.id", ondelete="CASCADE"), nullable=False
     )
-    actorUserId: Mapped[str] = mapped_column(String, ForeignKey("User.id"), nullable=False)
-    previousStatus: Mapped[FindingStatus] = mapped_column(
-        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=False
+    eventType: Mapped[str] = mapped_column(String, nullable=False)
+    fromStatus: Mapped[FindingStatus | None] = mapped_column(
+        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=True
     )
-    newStatus: Mapped[FindingStatus] = mapped_column(
-        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=False
+    toStatus: Mapped[FindingStatus | None] = mapped_column(
+        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=True
     )
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actorType: Mapped[str] = mapped_column(
+        String, server_default="USER", nullable=False
+    )
+    actorId: Mapped[str | None] = mapped_column(String, nullable=True)
+    actorUserId: Mapped[str | None] = mapped_column(String, ForeignKey("User.id"), nullable=True)
     createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
