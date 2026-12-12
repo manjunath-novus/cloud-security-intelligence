@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -32,6 +31,11 @@ type CloudAccount = {
   isActive: boolean;
 };
 
+type AccountsResponse = {
+  accounts?: CloudAccount[];
+  items?: CloudAccount[];
+};
+
 type CloudResource = {
   id: string;
   cloudAccountId: string;
@@ -50,6 +54,18 @@ type CloudResource = {
     provider: Provider;
     accountId: string;
   };
+};
+
+type ResourcesResponse = {
+  items?: CloudResource[];
+  resources?: CloudResource[];
+  pagination?: Partial<Pagination>;
+};
+
+type DiscoverResponse = {
+  created?: number;
+  updated?: number;
+  discoveredCount?: number;
 };
 
 type Pagination = {
@@ -107,60 +123,51 @@ export default function ResourceInventoryPage() {
   const [success, setSuccess] = useState("");
 
   const loadAccounts = useCallback(async () => {
-  const data = await apiRequest<{ accounts: CloudAccount[] }>(
-    "/cloud-accounts"
-  );
+    const data = await apiRequest<AccountsResponse | CloudAccount[]>(
+      "/cloud-accounts"
+    );
 
-  setAccounts(data.accounts ?? []);
-}, []);
+    if (Array.isArray(data)) {
+      setAccounts(data);
+    } else {
+      setAccounts(data.accounts ?? data.items ?? []);
+    }
+  }, []);
 
   const loadResources = useCallback(async () => {
-  const params = new URLSearchParams({
-    page: String(pagination.page),
-    limit: String(pagination.limit),
-  });
+    const params: Record<string, string> = {
+      page: String(pagination.page),
+      limit: String(pagination.limit),
+    };
 
-  if (selectedAccount !== "all") {
-    params.set("cloudAccountId", selectedAccount);
-  }
+    if (selectedAccount !== "all") {
+      params.cloudAccountId = selectedAccount;
+    }
 
-  if (selectedProvider !== "all") {
-    params.set("provider", selectedProvider);
-  }
+    if (selectedProvider !== "all") {
+      params.provider = selectedProvider;
+    }
 
-  if (selectedSource !== "all") {
-    params.set("discoverySource", selectedSource);
-  }
+    if (selectedSource !== "all") {
+      params.discoverySource = selectedSource;
+    }
 
-  const data = await apiRequest<{
-    resources?: CloudResource[];
-    items?: CloudResource[];
-    total?: number;
-    pagination?: Partial<Pagination>;
-  }>(`/resources?${params.toString()}`);
+    const data = await apiRequest<ResourcesResponse>("/resources", {
+      params,
+    });
 
-  const list =
-    data.resources ??
-    (data as unknown as { items?: CloudResource[] }).items ??
-    [];
-  const total =
-    data.pagination?.total ??
-    (data as unknown as { total?: number }).total ??
-    list.length;
-  const limit = data.pagination?.limit ?? pagination.limit;
-  const page = data.pagination?.page ?? pagination.page;
-  const totalPages =
-    data.pagination?.totalPages ?? Math.ceil(total / Math.max(limit, 1));
-
-  setResources(list);
-  setPagination({ page, limit, total, totalPages });
-}, [
-  pagination.page,
-  pagination.limit,
-  selectedAccount,
-  selectedProvider,
-  selectedSource,
-]);
+    setResources(data.items ?? data.resources ?? []);
+    setPagination((current) => ({
+      ...current,
+      ...(data.pagination ?? {}),
+    }));
+  }, [
+    pagination.page,
+    pagination.limit,
+    selectedAccount,
+    selectedProvider,
+    selectedSource,
+  ]);
 
   const loadPage = useCallback(async () => {
     setLoading(true);
@@ -199,54 +206,53 @@ export default function ResourceInventoryPage() {
   }
 
   async function discoverResources() {
-  if (selectedAccount === "all") {
-    setError("Select a cloud account before starting discovery.");
-    return;
+    if (selectedAccount === "all") {
+      setError("Select a cloud account before starting discovery.");
+      return;
+    }
+
+    setDiscovering(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const data = await apiRequest<DiscoverResponse>(
+        `/resources/discover/${selectedAccount}`,
+        { method: "POST" }
+      );
+
+      await loadResources();
+
+      if (data.created !== undefined || data.updated !== undefined) {
+        setSuccess(
+          `Discovery completed: ${data.created ?? 0} created, ${
+            data.updated ?? 0
+          } updated.`
+        );
+      } else {
+        setSuccess(
+          `Discovery completed: ${data.discoveredCount ?? 0} resources synced.`
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Discovery failed."
+      );
+    } finally {
+      setDiscovering(false);
+    }
   }
 
-  setDiscovering(true);
-  setError("");
-  setSuccess("");
+  const filteredResources = resources.filter((resource) => {
+    const query = search.toLowerCase();
 
-  try {
-    const data = await apiRequest<{
-      created?: number;
-      updated?: number;
-      message?: string;
-    }>(`/resources/discover/${selectedAccount}`, {
-      method: "POST",
-    });
-
-    await loadResources();
-
-    setSuccess(
-      `Discovery completed: ${data.created ?? 0} created, ${
-        data.updated ?? 0
-      } updated.`
+    return (
+      resource.name.toLowerCase().includes(query) ||
+      resource.providerResourceId.toLowerCase().includes(query) ||
+      resource.resourceType.toLowerCase().includes(query) ||
+      resource.region?.toLowerCase().includes(query)
     );
-  } catch (err) {
-    setError(
-      err instanceof Error ? err.message : "Discovery failed."
-    );
-  } finally {
-    setDiscovering(false);
-  }
-}
-
-  const query = search.trim().toLowerCase();
-const filteredResources = resources.filter((resource) => {
-  if (!query) return true;
-  const typeVal =
-    resource.resourceType ??
-    (resource as unknown as { type?: string }).type ??
-    "";
-  return (
-    (resource.name ?? "").toLowerCase().includes(query) ||
-    (resource.providerResourceId ?? "").toLowerCase().includes(query) ||
-    typeVal.toLowerCase().includes(query) ||
-    (resource.region ?? "").toLowerCase().includes(query)
-  );
-});
+  });
 
   const simulatedCount = resources.filter(
     (resource) => resource.discoverySource === "SIMULATED"
@@ -482,11 +488,8 @@ const filteredResources = resources.filter((resource) => {
                       </td>
 
                       <td className="px-5 py-4 text-muted-foreground">
-  {(resource.resourceType ?? (resource as { type?: string }).type ?? "—").replaceAll(
-    "_",
-    " "
-  )}
-</td>
+                        {resource.resourceType.replaceAll("_", " ")}
+                      </td>
 
                       <td className="px-5 py-4 text-muted-foreground">
                         {resource.region || "—"}

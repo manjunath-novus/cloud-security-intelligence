@@ -1,4 +1,4 @@
- "use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -24,8 +24,6 @@ import {
 import { AppShell } from "@/components/layout/app-shell";
 import { apiRequest } from "@/lib/api";
 
-
-
 type Provider = "AZURE" | "AWS" | "GCP";
 type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFORMATIONAL";
 type FindingStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
@@ -37,6 +35,11 @@ type CloudAccount = {
   provider: Provider;
   accountId: string;
   isActive: boolean;
+};
+
+type AccountsResponse = {
+  accounts?: CloudAccount[];
+  items?: CloudAccount[];
 };
 
 type CloudResource = {
@@ -116,6 +119,19 @@ type FindingHistory = {
   history: FindingEvent[];
 };
 
+type FindingsResponse = {
+  findings?: SecurityFinding[];
+  items?: SecurityFinding[];
+  pagination?: Partial<Pagination>;
+};
+
+type ScanResponse = {
+  accountName?: string;
+  resourcesScanned?: number;
+  findingsCreated?: number;
+  findingsUpdated?: number;
+};
+
 type Pagination = {
   page: number;
   limit: number;
@@ -123,7 +139,10 @@ type Pagination = {
   totalPages: number;
 };
 
-const severityConfig: Record<Severity, { label: string; className: string; icon: typeof Siren }> = {
+const severityConfig: Record<
+  Severity,
+  { label: string; className: string; icon: typeof Siren }
+> = {
   CRITICAL: {
     label: "Critical",
     className: "border-rose-500/25 bg-rose-500/10 text-rose-400",
@@ -205,7 +224,8 @@ export default function SecurityFindingsPage() {
   const [provider, setProvider] = useState("all");
   const [resourceType, setResourceType] = useState("all");
   const [accountId, setAccountId] = useState("all");
-  const [selectedFinding, setSelectedFinding] = useState<SecurityFinding | null>(null);
+  const [selectedFinding, setSelectedFinding] =
+    useState<SecurityFinding | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -217,69 +237,99 @@ export default function SecurityFindingsPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
 
   const loadAccounts = useCallback(async (signal?: AbortSignal) => {
-  const data = await apiRequest<{ accounts: CloudAccount[] }>(
-    "/cloud-accounts",
-    { signal }
+    const data = await apiRequest<AccountsResponse | CloudAccount[]>(
+      "/cloud-accounts",
+      { signal }
+    );
+
+    if (Array.isArray(data)) {
+      setAccounts(data);
+    } else {
+      setAccounts(data.accounts ?? data.items ?? []);
+    }
+  }, []);
+
+  const loadFindings = useCallback(
+    async (signal?: AbortSignal) => {
+      const params: Record<string, string> = {
+        page: String(pagination.page),
+        limit: String(pagination.limit),
+      };
+
+      if (search.trim()) params.search = search.trim();
+      if (severity !== "all") params.severity = severity;
+      if (status !== "all") params.status = status;
+      if (provider !== "all") params.provider = provider;
+      if (resourceType !== "all") params.resourceType = resourceType;
+      if (accountId !== "all") params.cloudAccountId = accountId;
+
+      const data = await apiRequest<FindingsResponse>("/security/findings", {
+        params,
+        signal,
+      });
+
+      const nextFindings: SecurityFinding[] =
+        data.findings ?? data.items ?? [];
+      setFindings(nextFindings);
+      setPagination((current) => ({
+        ...current,
+        ...(data.pagination ?? {}),
+      }));
+      setSelectedFinding((current) => {
+        if (!current) return current;
+        return nextFindings.find((item) => item.id === current.id) ?? null;
+      });
+    },
+    [
+      accountId,
+      pagination.limit,
+      pagination.page,
+      provider,
+      resourceType,
+      search,
+      severity,
+      status,
+    ]
   );
 
-  setAccounts(data.accounts ?? []);
-}, []);
+  const loadFindingHistory = useCallback(async (findingId: string) => {
+    setHistoryLoading(true);
 
-  const loadFindings = useCallback(async (signal?: AbortSignal) => {
-  const params = new URLSearchParams({
-    page: String(pagination.page),
-    limit: String(pagination.limit),
-  });
-
-  if (search.trim()) params.set("search", search.trim());
-  if (severity !== "all") params.set("severity", severity);
-  if (status !== "all") params.set("status", status);
-  if (provider !== "all") params.set("provider", provider);
-  if (resourceType !== "all") params.set("resourceType", resourceType);
-  if (accountId !== "all") params.set("cloudAccountId", accountId);
-
-  const data = await apiRequest<{
-    findings: SecurityFinding[];
-    pagination?: Partial<Pagination>;
-  }>(`/security/findings?${params.toString()}`, {
-    signal,
-  });
-
-  const nextFindings = data.findings ?? [];
-
-  setFindings(nextFindings);
-
-  setPagination((current) => ({
-    ...current,
-    ...(data.pagination ?? {}),
-  }));
-
-  setSelectedFinding((current) => {
-    if (!current) return current;
-    return nextFindings.find((item) => item.id === current.id) ?? null;
-  });
-}, [
-  accountId,
-  pagination.limit,
-  pagination.page,
-  provider,
-  resourceType,
-  search,
-  severity,
-  status,
-]);
-
-  const loadPage = useCallback(async (signal?: AbortSignal) => {
-    setError("");
     try {
-      await Promise.all([loadAccounts(signal), loadFindings(signal)]);
+      const data = await apiRequest<FindingHistory>(
+        `/security/findings/${findingId}/history`
+      );
+      setHistory(data);
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      setError(err instanceof Error ? err.message : "Something went wrong while loading findings.");
+      setHistory(null);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load finding history."
+      );
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      setHistoryLoading(false);
     }
-  }, [loadAccounts, loadFindings]);
+  }, []);
+
+  const loadPage = useCallback(
+    async (signal?: AbortSignal) => {
+      setError("");
+      try {
+        await Promise.all([loadAccounts(signal), loadFindings(signal)]);
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Something went wrong while loading findings."
+        );
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [loadAccounts, loadFindings]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -289,13 +339,13 @@ export default function SecurityFindingsPage() {
   }, [loadPage]);
 
   useEffect(() => {
-  if (!selectedFinding) {
-    setHistory(null);
-    return;
-  }
+    if (!selectedFinding) {
+      setHistory(null);
+      return;
+    }
 
-  void loadFindingHistory(selectedFinding.id);
-}, [selectedFinding?.id]);
+    void loadFindingHistory(selectedFinding.id);
+  }, [selectedFinding?.id, loadFindingHistory]);
 
   const counts = useMemo(() => {
     const result = {
@@ -319,16 +369,16 @@ export default function SecurityFindingsPage() {
   }, [findings]);
 
   const resourceTypes = useMemo(
-  () =>
-    Array.from(
-      new Set(
-        findings
-          .map((item) => item.cloudResource?.resourceType)
-          .filter((type): type is string => type !== undefined)
-      )
-    ).sort(),
-  [findings],
-);
+    () =>
+      Array.from(
+        new Set(
+          findings
+            .map((item) => item.cloudResource?.resourceType)
+            .filter((type): type is string => type !== undefined)
+        )
+      ).sort(),
+    [findings]
+  );
 
   const activeFilters = [
     search.trim(),
@@ -364,111 +414,86 @@ export default function SecurityFindingsPage() {
   }
 
   async function runScan() {
-  if (accountId === "all") {
-    setError("Select a cloud account before starting a security scan.");
-    return;
+    if (accountId === "all") {
+      setError("Select a cloud account before starting a security scan.");
+      return;
+    }
+
+    setScanning(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const data = await apiRequest<ScanResponse>(
+        `/security/scan/${accountId}`,
+        { method: "POST" }
+      );
+
+      await loadFindings();
+      setSuccess(
+        `Scan completed for ${data.accountName || "the selected account"}. ` +
+          `${data.resourcesScanned ?? 0} resources scanned; ` +
+          `${data.findingsCreated ?? 0} findings created and ` +
+          `${data.findingsUpdated ?? 0} updated.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Security scan failed."
+      );
+    } finally {
+      setScanning(false);
+    }
   }
 
-  setScanning(true);
-  setError("");
-  setSuccess("");
+  async function acknowledgeFinding(findingId: string) {
+    setActionLoading(true);
+    setError("");
+    setSuccess("");
 
-  try {
-    const data = await apiRequest<{
-      accountName?: string;
-      resourcesScanned?: number;
-      findingsCreated?: number;
-      findingsUpdated?: number;
-    }>(`/security/scan/${accountId}`, {
-      method: "POST",
-    });
+    try {
+      await apiRequest<unknown>(`/security/findings/${findingId}/acknowledge`, {
+        method: "PATCH",
+      });
 
-    await loadFindings();
+      await loadFindings();
+      await loadFindingHistory(findingId);
 
-    setSuccess(
-      `Scan completed for ${data.accountName || "the selected account"}. ` +
-        `${data.resourcesScanned ?? 0} resources scanned; ` +
-        `${data.findingsCreated ?? 0} findings created and ` +
-        `${data.findingsUpdated ?? 0} updated.`
-    );
-  } catch (err) {
-    setError(err instanceof Error ? err.message : "Security scan failed.");
-  } finally {
-    setScanning(false);
+      setSuccess("Security finding acknowledged successfully.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to acknowledge finding."
+      );
+    } finally {
+      setActionLoading(false);
+    }
   }
-}
-  async function loadFindingHistory(findingId: string) {
-  setHistoryLoading(true);
 
-  try {
-    const data = await apiRequest<FindingHistory>(
-      `/security/findings/${findingId}/history`
-    );
+  async function resolveFinding(findingId: string, resolutionNote: string) {
+    setActionLoading(true);
+    setError("");
+    setSuccess("");
 
-    setHistory(data);
-  } catch (err) {
-    setHistory(null);
-    setError(
-      err instanceof Error ? err.message : "Unable to load finding history."
-    );
-  } finally {
-    setHistoryLoading(false);
-  }
-}
-
-async function acknowledgeFinding(findingId: string) {
-  setActionLoading(true);
-  setError("");
-  setSuccess("");
-
-  try {
-    await apiRequest(
-      `/security/findings/${findingId}/acknowledge`,
-      { method: "PATCH" }
-    );
-
-    await loadFindings();
-    await loadFindingHistory(findingId);
-
-    setSuccess("Security finding acknowledged successfully.");
-  } catch (err) {
-    setError(
-      err instanceof Error ? err.message : "Unable to acknowledge finding."
-    );
-  } finally {
-    setActionLoading(false);
-  }
-}
-
-async function resolveFinding(
-  findingId: string,
-  resolutionNote: string
-) {
-  setActionLoading(true);
-  setError("");
-  setSuccess("");
-
-  try {
-    await apiRequest(
-      `/security/findings/${findingId}/resolve`,
-      {
+    try {
+      await apiRequest<unknown>(`/security/findings/${findingId}/resolve`, {
         method: "PATCH",
         body: JSON.stringify({ resolutionNote }),
-      }
-    );
+      });
 
-    await loadFindings();
-    await loadFindingHistory(findingId);
+      await loadFindings();
+      await loadFindingHistory(findingId);
 
-    setSuccess("Security finding resolved successfully.");
-  } catch (err) {
-    setError(
-      err instanceof Error ? err.message : "Unable to resolve finding."
-    );
-  } finally {
-    setActionLoading(false);
+      setSuccess("Security finding resolved successfully.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to resolve finding."
+      );
+    } finally {
+      setActionLoading(false);
+    }
   }
-}
+
   return (
     <AppShell
       title="Security Findings"
@@ -484,14 +509,17 @@ async function resolveFinding(
               Security Findings
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-3">
-              <h1 className="text-2xl font-semibold tracking-tight">Security Findings</h1>
+              <h1 className="text-2xl font-semibold tracking-tight">
+                Security Findings
+              </h1>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/20 bg-amber-500/5 px-2.5 py-1 text-[11px] font-medium text-amber-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
                 Development data
               </span>
             </div>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              Investigate detected misconfigurations, understand their evidence, and prioritize remediation.
+              Investigate detected misconfigurations, understand their
+              evidence, and prioritize remediation.
             </p>
           </div>
 
@@ -501,14 +529,20 @@ async function resolveFinding(
               disabled={refreshing || loading}
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium transition hover:bg-accent disabled:opacity-50"
             >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+              />
               Refresh
             </button>
             <button
               onClick={runScan}
               disabled={scanning || loading || accountId === "all"}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-              title={accountId === "all" ? "Choose a cloud account in the filters to run a scan" : "Scan the selected cloud account"}
+              title={
+                accountId === "all"
+                  ? "Choose a cloud account in the filters to run a scan"
+                  : "Scan the selected cloud account"
+              }
             >
               <Zap className="h-4 w-4" />
               {scanning ? "Scanning..." : "Run security scan"}
@@ -521,44 +555,85 @@ async function resolveFinding(
           <div className="min-w-0">
             <p className="text-sm font-medium">Detection engine status</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              Findings currently come from simulated Azure resource inventory used for development and testing.
-              Live cloud scanning is not connected yet. No cloud resources are changed by running a scan.
+              Findings currently come from simulated Azure resource inventory
+              used for development and testing. Live cloud scanning is not
+              connected yet. No cloud resources are changed by running a scan.
             </p>
           </div>
         </div>
 
         {error && (
-          <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-400">
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-400"
+          >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="flex-1">{error}</span>
-            <button onClick={() => setError("")} className="rounded p-0.5 hover:bg-red-500/10" aria-label="Dismiss error">
+            <button
+              onClick={() => setError("")}
+              className="rounded p-0.5 hover:bg-red-500/10"
+              aria-label="Dismiss error"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
         )}
 
         {success && (
-          <div role="status" className="flex items-start gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm text-emerald-400">
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm text-emerald-400"
+          >
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="flex-1">{success}</span>
-            <button onClick={() => setSuccess("")} className="rounded p-0.5 hover:bg-emerald-500/10" aria-label="Dismiss success message">
+            <button
+              onClick={() => setSuccess("")}
+              className="rounded p-0.5 hover:bg-emerald-500/10"
+              aria-label="Dismiss success message"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
         )}
 
         <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-          <SeverityCard label="Critical" value={counts.CRITICAL} severity="CRITICAL" description="Immediate attention" />
-          <SeverityCard label="High" value={counts.HIGH} severity="HIGH" description="High-priority risk" />
-          <SeverityCard label="Medium" value={counts.MEDIUM} severity="MEDIUM" description="Needs review" />
-          <SeverityCard label="Low" value={counts.LOW} severity="LOW" description="Lower-priority risk" />
+          <SeverityCard
+            label="Critical"
+            value={counts.CRITICAL}
+            severity="CRITICAL"
+            description="Immediate attention"
+          />
+          <SeverityCard
+            label="High"
+            value={counts.HIGH}
+            severity="HIGH"
+            description="High-priority risk"
+          />
+          <SeverityCard
+            label="Medium"
+            value={counts.MEDIUM}
+            severity="MEDIUM"
+            description="Needs review"
+          />
+          <SeverityCard
+            label="Low"
+            value={counts.LOW}
+            severity="LOW"
+            description="Lower-priority risk"
+          />
           <div className="rounded-xl border border-border bg-card p-5">
             <div className="flex items-center justify-between">
               <p className="text-sm text-muted-foreground">Total findings</p>
-              <div className="rounded-lg bg-muted p-2"><Boxes className="h-4 w-4 text-muted-foreground" /></div>
+              <div className="rounded-lg bg-muted p-2">
+                <Boxes className="h-4 w-4 text-muted-foreground" />
+              </div>
             </div>
-            <p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">{pagination.total}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Matching current filters</p>
+            <p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
+              {pagination.total}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Matching current filters
+            </p>
           </div>
         </section>
 
@@ -567,32 +642,52 @@ async function resolveFinding(
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium">Finding status</p>
-                <p className="mt-1 text-xs text-muted-foreground">Status distribution on this page</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Status distribution on this page
+                </p>
               </div>
               <CircleDot className="h-4 w-4 text-muted-foreground" />
             </div>
             <div className="mt-5 grid grid-cols-3 gap-3">
-              <StatusMetric label="Open" value={counts.OPEN} className="text-rose-400" />
-              <StatusMetric label="Acknowledged" value={counts.ACKNOWLEDGED} className="text-amber-400" />
-              <StatusMetric label="Resolved" value={counts.RESOLVED} className="text-emerald-400" />
+              <StatusMetric
+                label="Open"
+                value={counts.OPEN}
+                className="text-rose-400"
+              />
+              <StatusMetric
+                label="Acknowledged"
+                value={counts.ACKNOWLEDGED}
+                className="text-amber-400"
+              />
+              <StatusMetric
+                label="Resolved"
+                value={counts.RESOLVED}
+                className="text-emerald-400"
+              />
             </div>
           </div>
           <div className="rounded-xl border border-border bg-card p-5">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium">Finding provenance</p>
-                <p className="mt-1 text-xs text-muted-foreground">Origin of the displayed findings</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Origin of the displayed findings
+                </p>
               </div>
               <Database className="h-4 w-4 text-muted-foreground" />
             </div>
             <div className="mt-5 flex items-center gap-5">
               <div>
-                <p className="text-2xl font-semibold tabular-nums">{counts.SIMULATED}</p>
+                <p className="text-2xl font-semibold tabular-nums">
+                  {counts.SIMULATED}
+                </p>
                 <p className="mt-1 text-xs text-amber-400">Simulated</p>
               </div>
               <div className="h-9 w-px bg-border" />
               <div>
-                <p className="text-2xl font-semibold tabular-nums">{counts.LIVE}</p>
+                <p className="text-2xl font-semibold tabular-nums">
+                  {counts.LIVE}
+                </p>
                 <p className="mt-1 text-xs text-emerald-400">Live</p>
               </div>
               <p className="ml-auto max-w-[150px] text-right text-[11px] leading-5 text-muted-foreground">
@@ -608,10 +703,15 @@ async function resolveFinding(
               <div className="flex items-center gap-2">
                 <Filter className="h-4 w-4 text-muted-foreground" />
                 <h2 className="text-sm font-semibold">Findings explorer</h2>
-                <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{pagination.total} results</span>
+                <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                  {pagination.total} results
+                </span>
               </div>
               {activeFilters > 0 && (
-                <button onClick={resetFilters} className="text-xs font-medium text-primary hover:underline">
+                <button
+                  onClick={resetFilters}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
                   Clear filters ({activeFilters})
                 </button>
               )}
@@ -632,7 +732,14 @@ async function resolveFinding(
                 />
               </div>
 
-              <SelectFilter label="Severity" value={severity} onChange={(value) => { setSeverity(value); setPagination((current) => ({ ...current, page: 1 })); }}>
+              <SelectFilter
+                label="Severity"
+                value={severity}
+                onChange={(value) => {
+                  setSeverity(value);
+                  setPagination((current) => ({ ...current, page: 1 }));
+                }}
+              >
                 <option value="all">All severities</option>
                 <option value="CRITICAL">Critical</option>
                 <option value="HIGH">High</option>
@@ -641,29 +748,63 @@ async function resolveFinding(
                 <option value="INFORMATIONAL">Informational</option>
               </SelectFilter>
 
-              <SelectFilter label="Status" value={status} onChange={(value) => { setStatus(value); setPagination((current) => ({ ...current, page: 1 })); }}>
+              <SelectFilter
+                label="Status"
+                value={status}
+                onChange={(value) => {
+                  setStatus(value);
+                  setPagination((current) => ({ ...current, page: 1 }));
+                }}
+              >
                 <option value="all">All statuses</option>
                 <option value="OPEN">Open</option>
                 <option value="ACKNOWLEDGED">Acknowledged</option>
                 <option value="RESOLVED">Resolved</option>
               </SelectFilter>
 
-              <SelectFilter label="Provider" value={provider} onChange={(value) => { setProvider(value); setPagination((current) => ({ ...current, page: 1 })); }}>
+              <SelectFilter
+                label="Provider"
+                value={provider}
+                onChange={(value) => {
+                  setProvider(value);
+                  setPagination((current) => ({ ...current, page: 1 }));
+                }}
+              >
                 <option value="all">All providers</option>
                 <option value="AZURE">Azure</option>
                 <option value="AWS">AWS</option>
                 <option value="GCP">Google Cloud</option>
               </SelectFilter>
 
-              <SelectFilter label="Resource type" value={resourceType} onChange={(value) => { setResourceType(value); setPagination((current) => ({ ...current, page: 1 })); }}>
+              <SelectFilter
+                label="Resource type"
+                value={resourceType}
+                onChange={(value) => {
+                  setResourceType(value);
+                  setPagination((current) => ({ ...current, page: 1 }));
+                }}
+              >
                 <option value="all">All resource types</option>
-                {resourceTypes.map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}
+                {resourceTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {type.replaceAll("_", " ")}
+                  </option>
+                ))}
               </SelectFilter>
 
-              <SelectFilter label="Cloud account" value={accountId} onChange={(value) => { setAccountId(value); setPagination((current) => ({ ...current, page: 1 })); }}>
+              <SelectFilter
+                label="Cloud account"
+                value={accountId}
+                onChange={(value) => {
+                  setAccountId(value);
+                  setPagination((current) => ({ ...current, page: 1 }));
+                }}
+              >
                 <option value="all">All accounts</option>
                 {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>{account.name}</option>
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
                 ))}
               </SelectFilter>
             </div>
@@ -684,65 +825,121 @@ async function resolveFinding(
               </thead>
               <tbody className="divide-y divide-border">
                 {loading ? (
-                  <tr><td colSpan={7} className="px-5 py-16 text-center text-muted-foreground">
-                    <RefreshCw className="mx-auto mb-3 h-5 w-5 animate-spin" />
-                    Loading security findings...
-                  </td></tr>
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="px-5 py-16 text-center text-muted-foreground"
+                    >
+                      <RefreshCw className="mx-auto mb-3 h-5 w-5 animate-spin" />
+                      Loading security findings...
+                    </td>
+                  </tr>
                 ) : findings.length === 0 ? (
-                  <tr><td colSpan={7} className="px-5 py-16 text-center">
-                    <ShieldCheck className="mx-auto mb-3 h-9 w-9 text-muted-foreground" />
-                    <p className="font-medium">No findings match your filters</p>
-                    <p className="mt-1 text-xs text-muted-foreground">Try adjusting the filters or run a scan for an active cloud account.</p>
-                    {activeFilters > 0 && <button onClick={resetFilters} className="mt-3 text-xs font-medium text-primary hover:underline">Clear all filters</button>}
-                  </td></tr>
+                  <tr>
+                    <td colSpan={7} className="px-5 py-16 text-center">
+                      <ShieldCheck className="mx-auto mb-3 h-9 w-9 text-muted-foreground" />
+                      <p className="font-medium">
+                        No findings match your filters
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Try adjusting the filters or run a scan for an active
+                        cloud account.
+                      </p>
+                      {activeFilters > 0 && (
+                        <button
+                          onClick={resetFilters}
+                          className="mt-3 text-xs font-medium text-primary hover:underline"
+                        >
+                          Clear all filters
+                        </button>
+                      )}
+                    </td>
+                  </tr>
                 ) : (
                   findings.map((finding) => (
-                    <tr key={finding.id} className={`transition hover:bg-muted/30 ${selectedFinding?.id === finding.id ? "bg-primary/[0.04]" : ""}`}>
+                    <tr
+                      key={finding.id}
+                      className={`transition hover:bg-muted/30 ${
+                        selectedFinding?.id === finding.id
+                          ? "bg-primary/[0.04]"
+                          : ""
+                      }`}
+                    >
                       <td className="max-w-[320px] px-5 py-4">
-                        <button onClick={() => setSelectedFinding(finding)} className="text-left">
-                          <p className="font-medium text-foreground transition hover:text-primary">{finding.title}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{finding.ruleId}</p>
+                        <button
+                          onClick={() => setSelectedFinding(finding)}
+                          className="text-left"
+                        >
+                          <p className="font-medium text-foreground transition hover:text-primary">
+                            {finding.title}
+                          </p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {finding.ruleId}
+                          </p>
                         </button>
                       </td>
                       <td className="px-5 py-4">
-  <SeverityBadge severity={finding.severity} />
-</td>
+                        <SeverityBadge severity={finding.severity} />
+                      </td>
 
-<td className="px-5 py-4">
-  {finding.cloudResource ? (
-    <div>
-      <p className="font-medium">{finding.cloudResource.name}</p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Resource · {finding.cloudResource.resourceType.replaceAll("_", " ")}
-      </p>
-    </div>
-  ) : finding.cloudIdentity ? (
-    <div>
-      <p className="font-medium">{finding.cloudIdentity.displayName}</p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Identity · {finding.cloudIdentity.identityType.replaceAll("_", " ")}
-      </p>
-    </div>
-  ) : (
-    <span className="text-muted-foreground">Unknown target</span>
-  )}
-</td>
+                      <td className="px-5 py-4">
+                        {finding.cloudResource ? (
+                          <div>
+                            <p className="font-medium">
+                              {finding.cloudResource.name}
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Resource ·{" "}
+                              {finding.cloudResource.resourceType.replaceAll(
+                                "_",
+                                " "
+                              )}
+                            </p>
+                          </div>
+                        ) : finding.cloudIdentity ? (
+                          <div>
+                            <p className="font-medium">
+                              {finding.cloudIdentity.displayName}
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Identity ·{" "}
+                              {finding.cloudIdentity.identityType.replaceAll(
+                                "_",
+                                " "
+                              )}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            Unknown target
+                          </span>
+                        )}
+                      </td>
 
-<td className="px-5 py-4">
-  <span
-    className={`rounded-md px-2 py-1 text-xs font-medium ${providerClass(
-      finding.cloudResource?.provider ?? finding.cloudIdentity?.cloudAccount?.provider
-    )}`}
-  >
-    {providerLabel(
-      finding.cloudResource?.provider ?? finding.cloudIdentity?.cloudAccount?.provider
-    )}
-  </span>
-</td>
-                      <td className="px-5 py-4"><StatusBadge status={finding.status} /></td>
-                      <td className="px-5 py-4 text-xs text-muted-foreground">{formatDate(finding.lastDetectedAt)}</td>
+                      <td className="px-5 py-4">
+                        <span
+                          className={`rounded-md px-2 py-1 text-xs font-medium ${providerClass(
+                            finding.cloudResource?.provider ??
+                              finding.cloudIdentity?.cloudAccount?.provider
+                          )}`}
+                        >
+                          {providerLabel(
+                            finding.cloudResource?.provider ??
+                              finding.cloudIdentity?.cloudAccount?.provider
+                          )}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4">
+                        <StatusBadge status={finding.status} />
+                      </td>
+                      <td className="px-5 py-4 text-xs text-muted-foreground">
+                        {formatDate(finding.lastDetectedAt)}
+                      </td>
                       <td className="px-5 py-4 text-right">
-                        <button onClick={() => setSelectedFinding(finding)} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground">
+                        <button
+                          onClick={() => setSelectedFinding(finding)}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                        >
                           Investigate <ArrowUpRight className="h-3.5 w-3.5" />
                         </button>
                       </td>
@@ -755,12 +952,24 @@ async function resolveFinding(
 
           <div className="flex flex-col gap-3 border-t border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted-foreground">
-              {pagination.total === 0 ? "No findings to display" : `Showing ${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} of ${pagination.total} findings`}
+              {pagination.total === 0
+                ? "No findings to display"
+                : `Showing ${
+                    (pagination.page - 1) * pagination.limit + 1
+                  }–${Math.min(
+                    pagination.page * pagination.limit,
+                    pagination.total
+                  )} of ${pagination.total} findings`}
             </p>
             <div className="flex items-center gap-2">
               <button
                 disabled={pagination.page <= 1 || loading}
-                onClick={() => setPagination((current) => ({ ...current, page: current.page - 1 }))}
+                onClick={() =>
+                  setPagination((current) => ({
+                    ...current,
+                    page: current.page - 1,
+                  }))
+                }
                 className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-3 text-xs transition hover:bg-accent disabled:opacity-40"
               >
                 <ChevronLeft className="h-3.5 w-3.5" /> Previous
@@ -769,8 +978,17 @@ async function resolveFinding(
                 Page {pagination.page} of {Math.max(pagination.totalPages, 1)}
               </span>
               <button
-                disabled={pagination.page >= pagination.totalPages || loading || pagination.totalPages === 0}
-                onClick={() => setPagination((current) => ({ ...current, page: current.page + 1 }))}
+                disabled={
+                  pagination.page >= pagination.totalPages ||
+                  loading ||
+                  pagination.totalPages === 0
+                }
+                onClick={() =>
+                  setPagination((current) => ({
+                    ...current,
+                    page: current.page + 1,
+                  }))
+                }
                 className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-3 text-xs transition hover:bg-accent disabled:opacity-40"
               >
                 Next <ChevronRight className="h-3.5 w-3.5" />
@@ -783,16 +1001,17 @@ async function resolveFinding(
           <FindingDetails
             finding={selectedFinding}
             onClose={() => setSelectedFinding(null)}
-             history={history}
-             historyLoading={historyLoading}
-             actionLoading={actionLoading}
-             onAcknowledge={acknowledgeFinding}
-             onResolve={resolveFinding}
-            />
+            history={history}
+            historyLoading={historyLoading}
+            actionLoading={actionLoading}
+            onAcknowledge={acknowledgeFinding}
+            onResolve={resolveFinding}
+          />
         )}
 
         <p className="text-center text-[11px] text-muted-foreground">
-          Security findings are detection results, not proof of exploitation. Validate evidence and impact before taking remediation action.
+          Security findings are detection results, not proof of exploitation.
+          Validate evidence and impact before taking remediation action.
         </p>
       </div>
     </AppShell>
@@ -816,9 +1035,13 @@ function SeverityCard({
     <div className="rounded-xl border border-border bg-card p-5">
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">{label} findings</p>
-        <div className={`rounded-lg border p-2 ${config.className}`}><Icon className="h-4 w-4" /></div>
+        <div className={`rounded-lg border p-2 ${config.className}`}>
+          <Icon className="h-4 w-4" />
+        </div>
       </div>
-      <p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">{value}</p>
+      <p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
+        {value}
+      </p>
       <p className="mt-1 text-xs text-muted-foreground">{description}</p>
     </div>
   );
@@ -826,22 +1049,43 @@ function SeverityCard({
 
 function SeverityBadge({ severity }: { severity: Severity }) {
   const config = severityConfig[severity];
-  return <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold ${config.className}`}>
-    <span className="h-1.5 w-1.5 rounded-full bg-current" />{config.label}
-  </span>;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold ${config.className}`}
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-current" />
+      {config.label}
+    </span>
+  );
 }
 
 function StatusBadge({ status }: { status: FindingStatus }) {
-  return <span className={`inline-flex rounded-md border px-2 py-1 text-[11px] font-medium ${statusConfig[status]}`}>
-    {status.charAt(0) + status.slice(1).toLowerCase()}
-  </span>;
+  return (
+    <span
+      className={`inline-flex rounded-md border px-2 py-1 text-[11px] font-medium ${statusConfig[status]}`}
+    >
+      {status.charAt(0) + status.slice(1).toLowerCase()}
+    </span>
+  );
 }
 
-function StatusMetric({ label, value, className }: { label: string; value: number; className: string }) {
-  return <div className="rounded-lg bg-muted/40 p-3">
-    <p className={`text-2xl font-semibold tabular-nums ${className}`}>{value}</p>
-    <p className="mt-1 text-xs text-muted-foreground">{label}</p>
-  </div>;
+function StatusMetric({
+  label,
+  value,
+  className,
+}: {
+  label: string;
+  value: number;
+  className: string;
+}) {
+  return (
+    <div className="rounded-lg bg-muted/40 p-3">
+      <p className={`text-2xl font-semibold tabular-nums ${className}`}>
+        {value}
+      </p>
+      <p className="mt-1 text-xs text-muted-foreground">{label}</p>
+    </div>
+  );
 }
 
 function SelectFilter({
@@ -855,14 +1099,16 @@ function SelectFilter({
   onChange: (value: string) => void;
   children: React.ReactNode;
 }) {
-  return <select
-    aria-label={label}
-    value={value}
-    onChange={(event) => onChange(event.target.value)}
-    className="h-10 min-w-0 rounded-lg border border-border bg-background px-3 text-xs outline-none transition focus:border-primary"
-  >
-    {children}
-  </select>;
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      className="h-10 min-w-0 rounded-lg border border-border bg-background px-3 text-xs outline-none transition focus:border-primary"
+    >
+      {children}
+    </select>
+  );
 }
 
 function FindingDetails({
@@ -888,7 +1134,8 @@ function FindingDetails({
   const resource = finding.cloudResource;
   const source = getDiscoverySource(finding);
 
-  const canResolve = finding.status === "OPEN" || finding.status === "ACKNOWLEDGED";
+  const canResolve =
+    finding.status === "OPEN" || finding.status === "ACKNOWLEDGED";
 
   const eventLabels: Record<string, string> = {
     DETECTED: "Finding detected",
@@ -1093,93 +1340,117 @@ function FindingDetails({
           </div>
 
           {/* Affected target */}
-<div>
-  <h3 className="text-sm font-semibold">Affected target</h3>
+          <div>
+            <h3 className="text-sm font-semibold">Affected target</h3>
 
-  <div className="mt-3 rounded-xl border border-border p-4">
-    {resource ? (
-      <>
-        <p className="font-medium">{resource.name}</p>
+            <div className="mt-3 rounded-xl border border-border p-4">
+              {resource ? (
+                <>
+                  <p className="font-medium">{resource.name}</p>
 
-        <p className="mt-1 text-xs text-muted-foreground">
-          Resource · {resource.resourceType.replaceAll("_", " ")}
-        </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Resource · {resource.resourceType.replaceAll("_", " ")}
+                  </p>
 
-        <div className="mt-4 grid gap-3">
-          <Info label="Provider" value={providerLabel(resource.provider)} />
-          <Info label="Region" value={resource.region || "Not specified"} />
-          <Info
-            label="Cloud account"
-            value={resource.cloudAccount?.name || resource.cloudAccountId || "—"}
-          />
-          <Info
-            label="Environment"
-            value={resource.cloudAccount?.environment || "—"}
-          />
-          <Info label="Discovery source" value={source} />
-        </div>
+                  <div className="mt-4 grid gap-3">
+                    <Info
+                      label="Provider"
+                      value={providerLabel(resource.provider)}
+                    />
+                    <Info
+                      label="Region"
+                      value={resource.region || "Not specified"}
+                    />
+                    <Info
+                      label="Cloud account"
+                      value={
+                        resource.cloudAccount?.name ||
+                        resource.cloudAccountId ||
+                        "—"
+                      }
+                    />
+                    <Info
+                      label="Environment"
+                      value={resource.cloudAccount?.environment || "—"}
+                    />
+                    <Info label="Discovery source" value={source} />
+                  </div>
 
-        {resource.providerResourceId && (
-          <div className="mt-4 border-t border-border pt-3">
-            <p className="text-[11px] text-muted-foreground">
-              Provider resource ID
-            </p>
-            <p className="mt-1 break-all font-mono text-[11px] leading-5">
-              {resource.providerResourceId}
-            </p>
+                  {resource.providerResourceId && (
+                    <div className="mt-4 border-t border-border pt-3">
+                      <p className="text-[11px] text-muted-foreground">
+                        Provider resource ID
+                      </p>
+                      <p className="mt-1 break-all font-mono text-[11px] leading-5">
+                        {resource.providerResourceId}
+                      </p>
+                    </div>
+                  )}
+                </>
+              ) : finding.cloudIdentity ? (
+                <>
+                  <p className="font-medium">
+                    {finding.cloudIdentity.displayName}
+                  </p>
+
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Identity ·{" "}
+                    {finding.cloudIdentity.identityType.replaceAll("_", " ")}
+                  </p>
+
+                  <div className="mt-4 grid gap-3">
+                    <Info
+                      label="Provider"
+                      value={providerLabel(
+                        finding.cloudIdentity.cloudAccount?.provider
+                      )}
+                    />
+                    <Info
+                      label="Email / Principal"
+                      value={
+                        finding.cloudIdentity.userPrincipalName ||
+                        "Not specified"
+                      }
+                    />
+                    <Info
+                      label="Identity status"
+                      value={
+                        finding.cloudIdentity.isEnabled ? "Enabled" : "Disabled"
+                      }
+                    />
+                    <Info
+                      label="Cloud account"
+                      value={
+                        finding.cloudIdentity.cloudAccount?.name ||
+                        finding.cloudIdentity.cloudAccountId ||
+                        "—"
+                      }
+                    />
+                    <Info
+                      label="Environment"
+                      value={
+                        finding.cloudIdentity.cloudAccount?.environment || "—"
+                      }
+                    />
+                    <Info label="Discovery source" value={source} />
+                  </div>
+
+                  <div className="mt-4 border-t border-border pt-3">
+                    <p className="text-[11px] text-muted-foreground">
+                      Provider identity ID
+                    </p>
+                    <p className="mt-1 break-all font-mono text-[11px] leading-5">
+                      {finding.cloudIdentity.providerIdentityId}
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Unknown affected target
+                </p>
+              )}
+            </div>
           </div>
-        )}
-      </>
-    ) : finding.cloudIdentity ? (
-      <>
-        <p className="font-medium">{finding.cloudIdentity.displayName}</p>
-
-        <p className="mt-1 text-xs text-muted-foreground">
-          Identity · {finding.cloudIdentity.identityType.replaceAll("_", " ")}
-        </p>
-
-        <div className="mt-4 grid gap-3">
-          <Info
-            label="Provider"
-            value={providerLabel(finding.cloudIdentity.cloudAccount?.provider)}
-          />
-          <Info
-            label="Email / Principal"
-            value={finding.cloudIdentity.userPrincipalName || "Not specified"}
-          />
-          <Info
-            label="Identity status"
-            value={finding.cloudIdentity.isEnabled ? "Enabled" : "Disabled"}
-          />
-          <Info
-            label="Cloud account"
-            value={
-              finding.cloudIdentity.cloudAccount?.name ||
-              finding.cloudIdentity.cloudAccountId ||
-              "—"
-            }
-          />
-          <Info
-            label="Environment"
-            value={finding.cloudIdentity.cloudAccount?.environment || "—"}
-          />
-          <Info label="Discovery source" value={source} />
-        </div>
-
-        <div className="mt-4 border-t border-border pt-3">
-          <p className="text-[11px] text-muted-foreground">
-            Provider identity ID
-          </p>
-          <p className="mt-1 break-all font-mono text-[11px] leading-5">
-            {finding.cloudIdentity.providerIdentityId}
-          </p>
-        </div>
-      </>
-    ) : (
-      <p className="text-sm text-muted-foreground">Unknown affected target</p>
-    )}
-  </div>
-</div>
 
           {/* Detection timeline */}
           <div>
@@ -1284,16 +1555,20 @@ function FindingDetails({
 }
 
 function Info({ label, value }: { label: string; value: string }) {
-  return <div className="min-w-0">
-    <p className="text-[11px] text-muted-foreground">{label}</p>
-    <p className="mt-1 break-words text-xs font-medium">{value}</p>
-  </div>;
+  return (
+    <div className="min-w-0">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1 break-words text-xs font-medium">{value}</p>
+    </div>
+  );
 }
 
 function TimelineItem({ title, date }: { title: string; date: string }) {
-  return <div className="relative">
-    <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-primary bg-card" />
-    <p className="text-xs font-medium">{title}</p>
-    <p className="mt-1 text-[11px] text-muted-foreground">{date}</p>
-  </div>;
+  return (
+    <div className="relative">
+      <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-primary bg-card" />
+      <p className="text-xs font-medium">{title}</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">{date}</p>
+    </div>
+  );
 }
