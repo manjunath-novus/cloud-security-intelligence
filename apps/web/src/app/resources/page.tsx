@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "@/components/layout/app-shell";
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 
 type Provider = "AZURE" | "AWS" | "GCP";
 type DiscoverySource = "SIMULATED" | "LIVE";
@@ -119,6 +119,15 @@ export default function ResourceInventoryPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [discovering, setDiscovering] = useState(false);
+function formatResourcesApiError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    if (err.status === 401) return "Session expired. Please sign in again.";
+    if (err.status === 403) return "You do not have access to this organization. Switch organizations or contact an admin.";
+    return err.message || fallback;
+  }
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -176,9 +185,7 @@ export default function ResourceInventoryPage() {
     try {
       await Promise.all([loadAccounts(), loadResources()]);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Something went wrong."
-      );
+      setError(formatResourcesApiError(err, "Something went wrong."));
     } finally {
       setLoading(false);
     }
@@ -197,9 +204,7 @@ export default function ResourceInventoryPage() {
       await loadResources();
       setSuccess("Resource inventory refreshed.");
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Refresh failed."
-      );
+      setError(formatResourcesApiError(err, "Refresh failed."));
     } finally {
       setRefreshing(false);
     }
@@ -235,9 +240,7 @@ export default function ResourceInventoryPage() {
         );
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Discovery failed."
-      );
+      setError(formatResourcesApiError(err, "Discovery failed."));
     } finally {
       setDiscovering(false);
     }
@@ -339,6 +342,7 @@ export default function ResourceInventoryPage() {
             >
               <X className="h-4 w-4" />
             </button>
+            <button type="button" onClick={() => void loadResources()} className="text-xs underline ml-2">Retry</button>
           </div>
         )}
 
