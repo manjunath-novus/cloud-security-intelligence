@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.core.security import hash_password
+
 import uuid
 
 from app.models import CloudAccount, CloudResource, Organization, OrganizationMembership, User
@@ -14,7 +16,7 @@ def _create_org_and_user(db_session, *, suffix: str) -> tuple[Organization, User
     user = User(
         id=f"user-{suffix}-{uuid.uuid4().hex[:8]}",
         email=f"admin-{suffix}-{uuid.uuid4().hex[:8]}@example.com",
-        passwordHash="hashed-test-password",
+        passwordHash=hash_password("test-password"),
     )
     membership = OrganizationMembership(
         id=f"mem-{suffix}-{uuid.uuid4().hex[:8]}",
@@ -46,16 +48,16 @@ def test_resources_are_scoped_by_cloud_account_organization(client, db_session) 
         organizationId=org_a.id,
         provider="AZURE",
         name="Azure A",
-        externalId="sub-a",
-        status="ACTIVE",
+        accountId="sub-a",
+        isActive=True,
     )
     account_b = CloudAccount(
         id=f"acct-b-{uuid.uuid4().hex[:8]}",
         organizationId=org_b.id,
         provider="AZURE",
         name="Azure B",
-        externalId="sub-b",
-        status="ACTIVE",
+        accountId="sub-b",
+        isActive=True,
     )
     db_session.add_all([account_a, account_b])
     db_session.flush()
@@ -65,7 +67,7 @@ def test_resources_are_scoped_by_cloud_account_organization(client, db_session) 
         cloudAccountId=account_a.id,
         provider="AZURE",
         resourceType="STORAGE_ACCOUNT",
-        externalId="storage-a",
+        providerResourceId="storage-a",
         name="storage-a",
         region="eastus",
     )
@@ -74,7 +76,7 @@ def test_resources_are_scoped_by_cloud_account_organization(client, db_session) 
         cloudAccountId=account_b.id,
         provider="AZURE",
         resourceType="STORAGE_ACCOUNT",
-        externalId="storage-b",
+        providerResourceId="storage-b",
         name="storage-b",
         region="eastus",
     )
