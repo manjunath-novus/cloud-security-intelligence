@@ -192,3 +192,20 @@ def test_resources_discover_is_idempotent_on_repeat(client, db_session) -> None:
     first_ids = sorted(item["id"] for item in first.json()["items"])
     second_ids = sorted(item["id"] for item in second.json()["items"])
     assert first_ids and first_ids == second_ids
+
+
+def test_resources_get_returns_owned_resource_detail(client, db_session) -> None:
+    org, user, _ = _create_org_and_user(db_session, suffix="detail")
+    acct = CloudAccount(id=f"acct-det-{uuid.uuid4().hex[:8]}", organizationId=org.id, provider="AZURE", name="Azure Det", accountId="sub-det", isActive=True)
+    db_session.add(acct)
+    db_session.flush()
+    res = CloudResource(id=f"res-det-{uuid.uuid4().hex[:8]}", cloudAccountId=acct.id, provider="AZURE", resourceType="STORAGE_ACCOUNT", providerResourceId="storage-det", name="storage-det", region="eastus")
+    db_session.add(res)
+    db_session.commit()
+    _login_as(client, user)
+    resp = client.get(f"/api/resources/{res.id}", headers={"X-Organization-Id": org.id})
+    assert resp.status_code == 200
+    payload = resp.json()
+    body = payload.get("resource", payload)
+    assert body["id"] == res.id
+    assert body["provider"] == "AZURE"
