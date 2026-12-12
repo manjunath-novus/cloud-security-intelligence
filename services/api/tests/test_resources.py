@@ -101,3 +101,26 @@ def test_resources_are_scoped_by_cloud_account_organization(client, db_session) 
             headers={"X-Organization-Id": org_a.id},
         )
         assert detail_other.status_code == 404
+
+
+def test_resources_require_authentication(client) -> None:
+    assert client.get("/api/resources").status_code == 401
+    assert client.get("/api/resources/missing-id").status_code == 401
+    assert client.post("/api/resources/discover/missing-acct").status_code == 401
+
+
+def test_resources_missing_and_cross_tenant_return_404(client, db_session) -> None:
+    org_a, user_a, _ = _create_org_and_user(db_session, suffix="a")
+    org_b, _, _ = _create_org_and_user(db_session, suffix="b")
+    account_b = CloudAccount(id=f"acct-b-{uuid.uuid4().hex[:8]}", organizationId=org_b.id, provider="AZURE", name="Azure B", accountId="sub-b", isActive=True)
+    db_session.add(account_b)
+    db_session.flush()
+    res_b = CloudResource(id=f"res-b-{uuid.uuid4().hex[:8]}", cloudAccountId=account_b.id, provider="AZURE", resourceType="STORAGE_ACCOUNT", providerResourceId="storage-b", name="storage-b", region="eastus")
+    db_session.add(res_b)
+    db_session.commit()
+    _login_as(client, user_a)
+    headers = {"X-Organization-Id": org_a.id}
+    assert client.get("/api/resources/does-not-exist", headers=headers).status_code == 404
+    assert client.get(f"/api/resources/{res_b.id}", headers=headers).status_code == 404
+    assert client.post("/api/resources/discover/does-not-exist", headers=headers).status_code == 404
+    assert client.post(f"/api/resources/discover/{account_b.id}", headers=headers).status_code == 404
