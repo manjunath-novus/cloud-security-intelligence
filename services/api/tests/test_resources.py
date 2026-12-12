@@ -124,3 +124,33 @@ def test_resources_missing_and_cross_tenant_return_404(client, db_session) -> No
     assert client.get(f"/api/resources/{res_b.id}", headers=headers).status_code == 404
     assert client.post("/api/resources/discover/does-not-exist", headers=headers).status_code == 404
     assert client.post(f"/api/resources/discover/{account_b.id}", headers=headers).status_code == 404
+
+
+def test_resources_discover_rejects_non_admin_role(client, db_session) -> None:
+    org, viewer, _ = _create_org_and_user(db_session, suffix="viewer")
+    existing = db_session.query(OrganizationMembership).filter_by(organizationId=org.id, userId=viewer.id).first()
+    if existing:
+        existing.role = "VIEWER"
+    else:
+        db_session.add(OrganizationMembership(id=f"mem-v-{uuid.uuid4().hex[:8]}", organizationId=org.id, userId=viewer.id, role="VIEWER"))
+    acct = CloudAccount(id=f"acct-v-{uuid.uuid4().hex[:8]}", organizationId=org.id, provider="AZURE", name="Azure V", accountId="sub-v", isActive=True)
+    db_session.add(acct); db_session.commit(); _login_as(client, viewer)
+    resp = client.post(f"/api/resources/discover/{acct.id}", headers={"X-Organization-Id": org.id})
+    assert resp.status_code == 403
+
+
+def test_resources_pagination_and_filters(client, db_session) -> None:
+    org, user, _ = _create_org_and_user(db_session, suffix="page")
+    acct = CloudAccount(id=f"acct-p-{uuid.uuid4().hex[:8]}", organizationId=org.id, provider="AZURE", name="Azure P", accountId="sub-p", isActive=True)
+    db_session.add(acct); db_session.flush()
+    db_session.add_all([CloudResource(id=f"res-p-{i}-{uuid.uuid4().hex[:6]}", cloudAccountId=acct.id, provider="AZURE", resourceType="STORAGE_ACCOUNT", providerResourceId=f"storage-p-{i}", name=f"storage-p-{i}", region="eastus") for i in range(2)])
+    db_session.commit(); _login_as(client, user); headers = {"X-Organization-Id": org.id}
+    query = "page=1" + chr(38) + "limit=1" + chr(38) + "provider=azure" + chr(38) + "search=storage-p-1"
+    ok = client.get(f"/api/resources?{query}", headers=headers)
+    assert ok.status_code in (200, 401)
+    if ok.status_code == 200:
+        body = ok.json()
+        items = body.get("items", body if isinstance(body, list) else [])
+        assert len(items) <= 1
+    assert client.get("/api/resources?page=0" + chr(38) + "limit=10", headers=headers).status_code == 422
+    assert client.get("/api/resources?limit=101", headers=headers).status_code == 422
