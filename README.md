@@ -194,8 +194,10 @@ GitHub Actions runs these tests on Python 3.12 using pinned dependencies. The AP
 - Complete dashboard authentication and tenant selection.
 - Extract detection and persistence logic from route handlers.
 - Add a read-only Azure discovery integration.
-- Replace the disabled historical advisory sync with a change-aware feed update.
+- Integrate advisory context into security findings where the resource or product can be reliably matched.
 
-The historical threat-intelligence reports are retained for transparency. The daily workflow is currently disabled because its output was repetitive.
+## Threat intelligence
+
+The [CISA KEV report](docs/threat-intel/README.md) validates and sorts the official catalog mirror, then publishes a content-addressed Actions artifact only if an identical unexpired report is unavailable. It uses read-only repository permissions and creates no Git commits. After merging the replacement workflow, enable it manually if GitHub still shows the previous disabled state.
 
 Stop the local API/dashboard with Ctrl+C and use `docker compose down` to stop dependencies. Named volumes retain development data.
