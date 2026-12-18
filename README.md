@@ -1,111 +1,199 @@
-# Cloud Security Intelligence (CSPM & IAM Risk Platform)
+# Cloud Security Intelligence
 
-<p align="center">
-  <strong>A multi-tenant Cloud Security Posture Management (CSPM) and IAM Risk Intelligence platform for discovering cloud resources, evaluating security posture rules, and managing remediation workflows.</strong>
-</p>
+A multi-tenant cloud security engineering project built with FastAPI, PostgreSQL and Next.js. It evaluates Azure resource metadata, identifies IAM risks and tracks findings and remediation decisions across organizations.
 
-<p align="center">
-  <img src="[https://img.shields.io/badge/Status-Active%20Development-0f766e?style=for-the-badge](https://img.shields.io/badge/Status-Active%20Development-0f766e?style=for-the-badge)" />
-  <img src="[https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white](https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white)" />
-  <img src="[https://img.shields.io/badge/FastAPI-0.115+-009688?style=for-the-badge&logo=fastapi&logoColor=white](https://img.shields.io/badge/FastAPI-0.115+-009688?style=for-the-badge&logo=fastapi&logoColor=white)" />
-  <img src="[https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=nextdotjs](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=nextdotjs)" />
-  <img src="[https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)" />
-  <img src="[https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)" />
-</p>
+[Architecture](#architecture) · [Local setup](#local-development) · [Security demo](#try-the-security-workflow) · [Tests](#testing)
 
-<p align="center">
-  <a href="#overview">Overview</a> •
-  <a href="#features">Features</a> •
-  <a href="#application-screenshots">Screenshots</a> •
-  <a href="#security-detection-engine">Detection Engine</a> •
-  <a href="#architecture">Architecture</a> •
-  <a href="#getting-started">Getting Started</a> •
-  <a href="#api-reference">API Reference</a> •
-  <a href="#roadmap">Roadmap</a>
-</p>
+## What the project implements
 
----
+| Area | Current implementation |
+|---|---|
+| Identity and access | Initial owner bootstrap, hashed session tokens, HttpOnly cookies and organization-scoped roles |
+| Cloud accounts | Register, list and deactivate Azure, AWS and GCP account records |
+| Resource inventory | Simulated discovery with resource upserts and tenant-scoped queries |
+| CSPM | Four Azure configuration checks, weighted risk scoring and persisted findings |
+| IAM | Missing MFA, stale service principals, broad privileged roles and wildcard permission checks |
+| Remediation | Approval/rejection and verification status tracking |
+| Audit | Finding acknowledgement, resolution and recorded lifecycle events |
 
-## Overview
+**Project scope:** Account registration and resource discovery are demonstrations, with synthetic or user-submitted metadata. No live Azure, AWS or GCP discovery or infrastructure modification is currently implemented. Remediation verification records a workflow decision. It does not perform an independent live-cloud validation.
 
-**Cloud Security Intelligence** is a multi-tenant cloud security platform designed to manage cloud account records, enforce role-based tenant isolation, evaluate infrastructure configurations against Azure CSPM rules, and score organizational risk.
+## Application screenshots
 
-### Core Workflow
+![Cloud account management](cloud-accounts.png)
 
-1. Bootstrap an initial organization owner and authenticate via `HttpOnly` session cookies.
-2. Register multi-cloud provider accounts (`AZURE`, `AWS`, `GCP`) scoped to an active organization (`X-Organization-Id`).
-3. Evaluate cloud resource configurations against predefined CSPM rules (`AZ-STORAGE-001`, `AZ-DISK-001`, `AZ-NSG-001`, `AZ-KV-001`).
-4. Calculate weighted risk scores (`0–100`) and severity levels (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`).
-5. Persist security findings and remediation guidance in PostgreSQL.
+![Resource inventory](resource-inventory.png)
 
-> **Implementation status:** The Azure CSPM rules engine evaluates structured resource metadata payloads and persists findings in PostgreSQL. Automated daily CISA Known Exploited Vulnerabilities (KEV) advisories are synced via GitHub Actions into `docs/threat-intel/`.
+## Architecture
 
----
+```mermaid
+flowchart TD
+    UI["Next.js dashboard"] --> API["FastAPI routes"]
+    API --> RBAC["Session authentication and tenant roles"]
+    RBAC --> Accounts["Cloud accounts and inventory"]
+    RBAC --> CSPM["Azure CSPM rules"]
+    RBAC --> IAM["IAM risk and remediation"]
+    Accounts --> DB[("PostgreSQL")]
+    CSPM --> DB
+    IAM --> DB
+```
 
-## Features
+Requests carry an HttpOnly session cookie and an active organization ID. The backend checks membership and role before accessing tenant-scoped data. The dashboard uses a relative API path via a Next.js rewrite to the local FastAPI server.
 
-### 1. Authentication & Multi-Tenant RBAC
-- Initial owner bootstrap (`POST /api/bootstrap/initial-owner`) with constant-time setup key verification.
-- SHA-256 hashed `HttpOnly` session cookies and bcrypt password hashing.
-- Strict tenant isolation via `X-Organization-Id` headers and role-based access control (`OWNER`, `ADMIN`, `SECURITY_ANALYST`, `VIEWER`).
+| Layer | Technology |
+|---|---|
+| Backend | Python, FastAPI, SQLAlchemy, Pydantic |
+| Frontend | TypeScript, Next.js, React |
+| Persistence | PostgreSQL 16 |
+| Development infrastructure | Docker Compose (Redis is provisioned for future use) |
+| Tests | Pytest and FastAPI TestClient with SQLite fixtures |
 
-### 2. Cloud Account Management
-- Register, list, and deactivate Azure, AWS, and GCP accounts per organization.
-- Enforces duplicate `(organizationId, provider, accountId)` protection and admin/owner write guards.
+## Detection rules
 
-### 3. Azure CSPM Rules & Risk Scoring Engine
-- Evaluates storage accounts, managed disks, network security groups, and key vaults.
-- Computes weighted posture scores and stores evidence and actionable remediation steps in PostgreSQL.
+| Rule | Trigger | Severity | Weight |
+|---|---|---|---:|
+| AZ-STORAGE-001 | Storage account allows public blob access | Critical | 25 |
+| AZ-NSG-001 | SSH/RDP exposed to all source IPs | Critical | 25 |
+| AZ-DISK-001 | Managed disk encryption disabled | High | 15 |
+| AZ-KV-001 | Key Vault purge protection disabled | Medium | 8 |
 
-### 4. Automated Threat Intelligence Pipeline
-- Scheduled GitHub Actions workflow (`.github/workflows/daily-threat-intel.yml`) syncs daily CISA KEV vulnerability briefings into `docs/threat-intel/`.
+Risk scores sum applicable weights and are capped at 100. See [the scanner](services/api/app/routers/security_scanner.py) and [IAM rules](services/api/app/routers/iam_risk.py) for predicates and lifecycle details.
 
----
+## Local development
 
-## Application Screenshots
+Requirements: Python 3.12, Node.js 24, npm and Docker Compose v2. The following commands use Windows Command Prompt and run from the repository root.
 
-### Cloud Accounts, CSPM Scanner & Finding Lifecycle (`X-Organization-Id` Required)
+### 1. Clone and configure
 
-| Method | Endpoint | Role | Description |
-|---|---|---|---|
-| `GET` | `/api/cloud-accounts` | Any Member | Lists cloud accounts for active organization |
-| `POST` | `/api/cloud-accounts` | `OWNER` / `ADMIN` | Registers a new Azure, AWS, or GCP account |
-| `PATCH` | `/api/cloud-accounts/{id}/deactivate` | `OWNER` / `ADMIN` | Deactivates a registered cloud account |
-| `POST` | `/api/security/scan/evaluate` | `OWNER` / `ADMIN` | Evaluates Azure resources against CSPM rules and scores risk |
-| `GET` | `/api/security/findings` | Any Member | Lists persisted security findings for active organization |
-| `PATCH` | `/api/security/findings/{id}/acknowledge` | `OWNER` / `ADMIN` | Transitions an `OPEN` finding to `ACKNOWLEDGED` and logs audit event |
-| `PATCH` | `/api/security/findings/{id}/resolve` | `OWNER` / `ADMIN` | Transitions a finding to `RESOLVED` with timestamp and audit event |
-| `GET` | `/api/security/findings/{id}/events` | Any Member | Retrieves chronological `SecurityFindingEvent` audit trail |
-| `GET` | `/api/security/summary` | Any Member | Returns organization-wide finding counts by status and open severity |
-| `POST` | `/api/iam/risk/scan` | `OWNER` / `ADMIN` | Scans cloud identities & role assignments for privilege escalation, wildcard actions, missing MFA, and stale service principals |
-| `POST` | `/api/iam/remediations` | Any Member | Submits an IAM remediation request (`PENDING_APPROVAL`) |
-| `PATCH` | `/api/iam/remediations/{id}/review` | `OWNER` / `ADMIN` | Approves or rejects a pending IAM remediation request |
-| `POST` | `/api/iam/remediations/{id}/verify` | `OWNER` / `ADMIN` | Marks an approved remediation as `VERIFIED` |
+```cmd
+git clone https://github.com/manjunath-novus/cloud-security-intelligence.git
+cd cloud-security-intelligence
+if not exist .env copy .env.example .env
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r services\api\requirements.txt
+.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+```
 
-### Cloud Account Management
+Set `INITIAL_OWNER_SETUP_KEY` in the local `.env` to the generated private value. If the host port 5432 is occupied, update both `POSTGRES_PORT` and `DATABASE_URL` consistently. Do not commit the local environment file.
 
-Manage registered cloud environments and monitor account status through the application workspace.
+### 2. Start PostgreSQL and initialize a fresh development database
 
-![Cloud Account Management](./cloud-accounts.png)
+```cmd
+docker compose up -d --wait
+set PYTHONPATH=services\api
+.venv\Scripts\python.exe -m app.init_db
+.venv\Scripts\python.exe -m uvicorn app.main:app --port 5000
+```
 
-### Resource Inventory
+The initialization command creates missing tables only for the development environment. It is not a schema migration system. Keep the API running.
 
-Explore discovered cloud resources and review their provider, type, region, account association, and discovery source.
+- Health endpoint: http://localhost:5000/health
+- Interactive API documentation: http://localhost:5000/docs
 
-![Resource Inventory](./resource-inventory.png)
+### 3. Start the dashboard
 
----
+In a second terminal from the repository root:
 
-## Security Detection Engine
+```cmd
+npm install
+npm run dev
+```
 
-| Rule ID | Security Check | Severity | Weight |
-|---|---|---|---|
-| `AZ-STORAGE-001` | Detects publicly accessible Azure Storage Accounts (`allowBlobPublicAccess: true`) | CRITICAL | 25 |
-| `AZ-NSG-001` | Detects Network Security Groups exposing SSH (`22`) or RDP (`3389`) to `0.0.0.0/0` or `*` | CRITICAL | 25 |
-| `AZ-DISK-001` | Detects unencrypted Managed Disks (`encryptionEnabled: false`) | HIGH | 15 |
-| `AZ-KV-001` | Detects Azure Key Vaults without purge protection (`purgeProtectionEnabled: false`) | MEDIUM | 8 |
+Open http://localhost:3000. The dashboard expects an authenticated local session and active organization. The frontend currently has no complete login/organization-selection UI; use the API setup below. Frontend dependency locking and build verification are future improvements.
 
-### Security Evaluation Endpoint
+## Try the security workflow
 
-```http
-POST /api/security/scan/evaluate
+Use the API documentation at http://localhost:5000/docs.
+
+1. Call `POST /api/bootstrap/initial-owner` on a fresh development database, using the private setup key and a fictional account.
+2. Copy the `organization.id` from the response. The browser receives the session cookie.
+3. Call `POST /api/cloud-accounts` with the `X-Organization-Id` header and the following example.
+
+```json
+{
+  "name": "Demo Azure account",
+  "provider": "AZURE",
+  "accountId": "demo-subscription",
+  "environment": "development",
+  "region": "eastus"
+}
+```
+
+4. Copy `account.id` and call `POST /api/resources/discover/{account_id}` with the same organization header. The resulting resources are simulated.
+5. Call `POST /api/security/scan/evaluate`. Replace `REPLACE_WITH_ACCOUNT_ID` below.
+
+```json
+{
+  "cloudAccountId": "REPLACE_WITH_ACCOUNT_ID",
+  "resources": [
+    {
+      "providerResourceId": "demo-storage-001",
+      "name": "demo-storage",
+      "resourceType": "Microsoft.Storage/storageAccounts",
+      "region": "eastus",
+      "metadata": {
+        "allowBlobPublicAccess": true
+      }
+    }
+  ]
+}
+```
+
+The example produces one critical finding with weight 25. List the findings with `GET /api/security/findings` and the same organization header.
+
+To view the dashboard after bootstrap, open it using the same hostname (`localhost`) as Swagger. Set the active organization ID in the browser's developer tools for the dashboard origin using local storage:
+
+```javascript
+localStorage.setItem("csi_active_organization_id", "REPLACE_WITH_ORGANIZATION_ID")
+```
+
+Refresh the dashboard. For an existing local database, use `POST /api/auth/login` instead of attempting to bootstrap again.
+
+## API reference
+
+Organization-scoped endpoints require `X-Organization-Id` and a valid session; write operations generally require OWNER or ADMIN. The actual permission checks are in the route handlers.
+
+| Method | Route |
+|---|---|
+| POST | /api/bootstrap/initial-owner |
+| POST | /api/auth/login |
+| GET | /api/auth/me |
+| POST | /api/auth/logout |
+| GET/POST | /api/cloud-accounts |
+| PATCH | /api/cloud-accounts/{id}/deactivate |
+| GET | /api/resources |
+| POST | /api/resources/discover/{account_id} |
+| POST | /api/security/scan/evaluate |
+| GET | /api/security/findings |
+| PATCH | /api/security/findings/{id}/acknowledge |
+| PATCH | /api/security/findings/{id}/resolve |
+| GET | /api/security/findings/{id}/events |
+| GET | /api/security/summary |
+| POST | /api/iam/risk/scan |
+| POST | /api/iam/remediations |
+| PATCH | /api/iam/remediations/{id}/review |
+| POST | /api/iam/remediations/{id}/verify |
+
+## Testing
+
+Run from the repository root:
+
+```cmd
+set PYTHONPATH=services\api
+.venv\Scripts\python.exe -m pytest services\api\tests -q
+```
+
+The API suite exercises authentication, tenant scoping, resource discovery, CSPM scoring, finding events and IAM remediation. Its current fixture uses in-memory SQLite; PostgreSQL integration and migration validation remain planned.
+
+## Limitations and roadmap
+
+- Add application CI and PostgreSQL integration tests.
+- Introduce explicit schema migrations.
+- Complete dashboard authentication and tenant selection.
+- Extract detection and persistence logic from route handlers.
+- Add a read-only Azure discovery integration.
+- Replace the disabled historical advisory sync with a change-aware feed update.
+
+The historical threat-intelligence reports are retained for transparency. The daily workflow is currently disabled because its output was repetitive.
+
+Stop the local API/dashboard with Ctrl+C and use `docker compose down` to stop dependencies. Named volumes retain development data.
