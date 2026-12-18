@@ -1,3 +1,15 @@
-apps/web/**/* linguist-vendored=true
-*.ts linguist-vendored=true
-*.tsx linguist-vendored=true
+* text=auto
+
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
