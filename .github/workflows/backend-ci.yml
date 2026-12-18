@@ -39,3 +39,41 @@ jobs:
         run: python -m pip check
       - name: Run API tests with SQLAlchemy warnings treated as errors
         run: python -m pytest services/api/tests -q -W error::sqlalchemy.exc.SAWarning
+
+  postgres-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cloudsec_test
+          POSTGRES_PASSWORD: cloudsec_test
+          POSTGRES_DB: cloudsec_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cloudsec_test -d cloudsec_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: services/api
+      DATABASE_URL: "sqlite:///:memory:"
+      ENVIRONMENT: test
+      TEST_POSTGRES_URL: "postgresql+psycopg://cloudsec_test:cloudsec_test@localhost:5432/cloudsec_test"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/api/requirements.lock
+      - name: Install locked dependencies
+        run: python -m pip install -r services/api/requirements.lock
+      - name: Run API tests against PostgreSQL
+        run: python -m pytest services/api/tests -q -W error::sqlalchemy.exc.SAWarning

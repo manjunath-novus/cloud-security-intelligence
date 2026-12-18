@@ -1,6 +1,7 @@
 # Cloud Security Intelligence
 
 [![Backend CI](https://github.com/manjunath-novus/cloud-security-intelligence/actions/workflows/backend-ci.yml/badge.svg)](https://github.com/manjunath-novus/cloud-security-intelligence/actions/workflows/backend-ci.yml)
+[![Frontend CI](https://github.com/manjunath-novus/cloud-security-intelligence/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/manjunath-novus/cloud-security-intelligence/actions/workflows/frontend-ci.yml)
 
 A multi-tenant cloud security engineering project built with FastAPI, PostgreSQL and Next.js. It evaluates Azure resource metadata, identifies IAM risks and tracks findings and remediation decisions across organizations.
 
@@ -48,7 +49,7 @@ Requests carry an HttpOnly session cookie and an active organization ID. The bac
 | Frontend | TypeScript, Next.js, React |
 | Persistence | PostgreSQL 16 |
 | Development infrastructure | Docker Compose (Redis is provisioned for future use) |
-| Tests | Pytest and FastAPI TestClient with SQLite fixtures |
+| Tests | Pytest and FastAPI TestClient with SQLite and PostgreSQL fixtures |
 
 ## Detection rules
 
@@ -97,7 +98,7 @@ The initialization command creates missing tables only for the development envir
 In a second terminal from the repository root:
 
 ```cmd
-npm install
+npm ci
 npm run dev
 ```
 
@@ -185,11 +186,28 @@ set PYTHONPATH=services\api
 .venv\Scripts\python.exe -m pytest services\api\tests -q -W error::sqlalchemy.exc.SAWarning
 ```
 
-GitHub Actions runs these tests on Python 3.12 using pinned dependencies. The API suite exercises authentication, tenant scoping, resource discovery, CSPM scoring, finding events and IAM remediation. Its current fixture uses in-memory SQLite; PostgreSQL integration and migration validation remain planned.
+GitHub Actions runs this suite on Python 3.12 with locked dependencies, both on in-memory SQLite and on a disposable PostgreSQL 16 service. The API suite exercises authentication, tenant scoping, resource discovery, CSPM scoring, finding events and IAM remediation.
+
+To run the PostgreSQL suite locally, use a dedicated test database (never a production database), with a user that can create schemas. The fixture creates a uniquely named test schema and removes it after the suite. Set the connection URL in Command Prompt:
+
+```cmd
+set TEST_POSTGRES_URL=postgresql+psycopg://cloudsec_test:cloudsec_test@localhost:5432/cloudsec_test
+.venv\Scripts\python.exe -m pytest services\api\tests -q -W error::sqlalchemy.exc.SAWarning
+set TEST_POSTGRES_URL=
+```
+
+The frontend workflow installs from the root npm lockfile, lints the dashboard and performs a production build on Node.js 24. Run the same checks locally:
+
+```cmd
+npm ci
+npm run lint --workspace=apps/web -- --max-warnings=0
+npm run build --workspace=apps/web
+```
+
+These checks validate application behavior and fresh schema creation; backwards-compatible database migrations are still planned.
 
 ## Limitations and roadmap
 
-- Expand backend CI with PostgreSQL integration tests and a frontend build.
 - Introduce explicit schema migrations.
 - Complete dashboard authentication and tenant selection.
 - Extract detection and persistence logic from route handlers.

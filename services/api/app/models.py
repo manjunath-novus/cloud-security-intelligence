@@ -44,7 +44,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     passwordHash: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[UserStatus] = mapped_column(
-        Enum(UserStatus, name="UserStatus", create_type=False),
+        Enum(UserStatus, name="UserStatus"),
         default=UserStatus.ACTIVE,
         nullable=False,
     )
@@ -64,7 +64,7 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     status: Mapped[OrganizationStatus] = mapped_column(
-        Enum(OrganizationStatus, name="OrganizationStatus", create_type=False),
+        Enum(OrganizationStatus, name="OrganizationStatus"),
         default=OrganizationStatus.ACTIVE,
         nullable=False,
     )
@@ -86,7 +86,7 @@ class OrganizationMembership(Base):
         String, ForeignKey("Organization.id", ondelete="CASCADE"), nullable=False
     )
     role: Mapped[OrganizationRole] = mapped_column(
-        Enum(OrganizationRole, name="OrganizationRole", create_type=False),
+        Enum(OrganizationRole, name="OrganizationRole"),
         default=OrganizationRole.VIEWER,
         nullable=False,
     )
@@ -171,10 +171,10 @@ class SecurityFinding(Base):
     title: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[SecuritySeverity] = mapped_column(
-        Enum(SecuritySeverity, name="SecuritySeverity", create_type=False), nullable=False
+        Enum(SecuritySeverity, name="SecuritySeverity"), nullable=False
     )
     status: Mapped[FindingStatus] = mapped_column(
-        Enum(FindingStatus, name="FindingStatus", create_type=False),
+        Enum(FindingStatus, name="FindingStatus"),
         default=FindingStatus.OPEN,
         nullable=False,
     )
@@ -215,7 +215,7 @@ class CloudIdentity(Base):
     principalId: Mapped[str] = mapped_column(String, nullable=False)
     displayName: Mapped[str] = mapped_column(String, nullable=False)
     principalType: Mapped[PrincipalType] = mapped_column(
-        Enum(PrincipalType, name="PrincipalType", create_type=False),
+        Enum(PrincipalType, name="PrincipalType"),
         default=PrincipalType.USER,
         nullable=False,
     )
@@ -255,7 +255,7 @@ class IamRemediationRequest(Base):
     ruleId: Mapped[str] = mapped_column(String, nullable=False)
     proposedAction: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[RemediationStatus] = mapped_column(
-        Enum(RemediationStatus, name="RemediationStatus", create_type=False),
+        Enum(RemediationStatus, name="RemediationStatus"),
         default=RemediationStatus.PENDING_APPROVAL,
         nullable=False,
     )
@@ -274,10 +274,10 @@ class SecurityFindingEvent(Base):
     )
     eventType: Mapped[str] = mapped_column(String, nullable=False)
     fromStatus: Mapped[FindingStatus | None] = mapped_column(
-        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=True
+        Enum(FindingStatus, name="FindingStatus"), nullable=True
     )
     toStatus: Mapped[FindingStatus | None] = mapped_column(
-        Enum(FindingStatus, name="FindingStatus", create_type=False), nullable=True
+        Enum(FindingStatus, name="FindingStatus"), nullable=True
     )
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     actorType: Mapped[str] = mapped_column(

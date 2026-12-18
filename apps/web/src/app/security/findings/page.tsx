@@ -241,6 +241,7 @@ export default function SecurityFindingsPage() {
       "/cloud-accounts",
       { signal }
     );
+    if (signal?.aborted) return;
 
     if (Array.isArray(data)) {
       setAccounts(data);
@@ -268,6 +269,7 @@ export default function SecurityFindingsPage() {
         signal,
       });
 
+      if (signal?.aborted) return;
       const nextFindings: SecurityFinding[] =
         data.findings ?? data.items ?? [];
       setFindings(nextFindings);
@@ -292,15 +294,17 @@ export default function SecurityFindingsPage() {
     ]
   );
 
-  const loadFindingHistory = useCallback(async (findingId: string) => {
+  const loadFindingHistory = useCallback(async (findingId: string, signal?: AbortSignal) => {
     setHistoryLoading(true);
+    setHistory(null);
 
     try {
       const data = await apiRequest<FindingHistory>(
-        `/security/findings/${findingId}/history`
+        `/security/findings/${findingId}/history`, { signal }
       );
-      setHistory(data);
+      if (!signal?.aborted) setHistory(data);
     } catch (err) {
+      if (signal?.aborted) return;
       setHistory(null);
       setError(
         err instanceof Error
@@ -308,7 +312,7 @@ export default function SecurityFindingsPage() {
           : "Unable to load finding history."
       );
     } finally {
-      setHistoryLoading(false);
+      if (!signal?.aborted) setHistoryLoading(false);
     }
   }, []);
 
@@ -318,7 +322,7 @@ export default function SecurityFindingsPage() {
       try {
         await Promise.all([loadAccounts(signal), loadFindings(signal)]);
       } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") return;
+        if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) return;
         setError(
           err instanceof Error
             ? err.message
@@ -333,19 +337,32 @@ export default function SecurityFindingsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    void loadPage(controller.signal);
-    return () => controller.abort();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      void loadPage(controller.signal);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [loadPage]);
 
+  const selectedFindingId = selectedFinding?.id;
   useEffect(() => {
-    if (!selectedFinding) {
-      setHistory(null);
-      return;
-    }
-
-    void loadFindingHistory(selectedFinding.id);
-  }, [selectedFinding?.id, loadFindingHistory]);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (!selectedFindingId) {
+        setHistory(null);
+        setHistoryLoading(false);
+        return;
+      }
+      void loadFindingHistory(selectedFindingId, controller.signal);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [selectedFindingId, loadFindingHistory]);
 
   const counts = useMemo(() => {
     const result = {
