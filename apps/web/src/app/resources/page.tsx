@@ -131,10 +131,11 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  const loadAccounts = useCallback(async () => {
+  const loadAccounts = useCallback(async (signal?: AbortSignal) => {
     const data = await apiRequest<AccountsResponse | CloudAccount[]>(
-      "/cloud-accounts"
+      "/cloud-accounts", { signal }
     );
+    if (signal?.aborted) return;
 
     if (Array.isArray(data)) {
       setAccounts(data);
@@ -143,7 +144,7 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
     }
   }, []);
 
-  const loadResources = useCallback(async () => {
+  const loadResources = useCallback(async (signal?: AbortSignal) => {
     const params: Record<string, string> = {
       page: String(pagination.page),
       limit: String(pagination.limit),
@@ -162,8 +163,9 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
     }
 
     const data = await apiRequest<ResourcesResponse>("/resources", {
-      params,
+      params, signal,
     });
+    if (signal?.aborted) return;
 
     setResources(data.items ?? data.resources ?? []);
     setPagination((current) => ({
@@ -178,21 +180,26 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
     selectedSource,
   ]);
 
-  const loadPage = useCallback(async () => {
+  const loadPage = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError("");
 
     try {
-      await Promise.all([loadAccounts(), loadResources()]);
+      await Promise.all([loadAccounts(signal), loadResources(signal)]);
     } catch (err) {
-      setError(formatResourcesApiError(err, "Something went wrong."));
+      if (!signal?.aborted) setError(formatResourcesApiError(err, "Something went wrong."));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [loadAccounts, loadResources]);
 
   useEffect(() => {
-    void loadPage();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void loadPage(controller.signal), 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [loadPage]);
 
   async function refreshInventory() {

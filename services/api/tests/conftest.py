@@ -1,43 +1,88 @@
+import os
+from uuid import uuid4
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateSchema, DropSchema
+
 from app.core.database import Base, get_db
 from app.main import app
 
-engine = create_engine(
-    "sqlite:///:memory:",
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
+@pytest.fixture(scope="session")
+def test_engine():
+    """Use SQLite by default; isolate optional PostgreSQL tests in a new schema."""
+    postgres_url = os.environ.get("TEST_POSTGRES_URL")
+    if not postgres_url:
+        engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        try:
+            yield engine
+        finally:
+            engine.dispose()
+        return
 
-def override_get_db():
-    db = TestingSessionLocal()
+    url = make_url(postgres_url)
+    if url.drivername != "postgresql+psycopg":
+        raise ValueError("TEST_POSTGRES_URL must use postgresql+psycopg://")
+
+    schema = f"test_{uuid4().hex}"
+    admin_engine = create_engine(url)
+    created = False
     try:
-        yield db
+        with admin_engine.begin() as connection:
+            connection.execute(CreateSchema(schema))
+        created = True
+        engine = create_engine(
+            url,
+            connect_args={"options": f"-csearch_path={schema}"},
+        )
+        try:
+            yield engine
+        finally:
+            engine.dispose()
     finally:
-        db.close()
-
-
-app.dependency_overrides[get_db] = override_get_db
+        try:
+            if created:
+                with admin_engine.begin() as connection:
+                    connection.execute(DropSchema(schema, cascade=True))
+        finally:
+            admin_engine.dispose()
 
 
 @pytest.fixture(autouse=True)
-def reset_database():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
+def reset_database(test_engine):
+    Base.metadata.drop_all(bind=test_engine)
+    Base.metadata.create_all(bind=test_engine)
 
 
 @pytest.fixture()
-def db_session():
-    with TestingSessionLocal() as session:
+def session_factory(test_engine):
+    return sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+@pytest.fixture()
+def db_session(session_factory):
+    with session_factory() as session:
         yield session
 
 
 @pytest.fixture()
-def client():
-    return TestClient(app)
+def client(session_factory):
+    def override_get_db():
+        with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.pop(get_db, None)

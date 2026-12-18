@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   Cloud,
   Database,
@@ -42,10 +42,6 @@ const providerNames: Record<CloudAccount["provider"], string> = {
   GCP: "Google Cloud",
 };
 
-export default function Home() {
-  const [accounts, setAccounts] = useState<CloudAccount[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 function formatApiError(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     if (err.status === 401) return "Session expired. Please sign in again.";
@@ -55,6 +51,12 @@ function formatApiError(err: unknown, fallback: string): string {
   }
   return err instanceof Error && err.message ? err.message : fallback;
 }
+
+export default function Home() {
+  const [accounts, setAccounts] = useState<CloudAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
 
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -69,13 +71,14 @@ function formatApiError(err: unknown, fallback: string): string {
     region: "",
   });
 
-  async function loadAccounts() {
+  const loadAccounts = useCallback(async (signal?: AbortSignal) => {
     try {
       setError("");
 
       const data = await apiRequest<AccountsResponse | CloudAccount[]>(
-        "/cloud-accounts"
+        "/cloud-accounts", { signal }
       );
+      if (signal?.aborted) return;
 
       if (Array.isArray(data)) {
         setAccounts(data);
@@ -83,16 +86,23 @@ function formatApiError(err: unknown, fallback: string): string {
         setAccounts(data.accounts ?? data.items ?? []);
       }
     } catch (err) {
-      setError(formatApiError(err, "Something went wrong."));
+      if (!signal?.aborted) setError(formatApiError(err, "Something went wrong."));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
-    loadAccounts();
-  }, []);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void loadAccounts(controller.signal), 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loadAccounts]);
 
   async function registerAccount(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();

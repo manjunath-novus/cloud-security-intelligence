@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Users,
   Shield,
@@ -229,7 +229,6 @@ export default function IamPage() {
   const [identityTypeFilter, setIdentityTypeFilter] = useState("ALL");
   const [permissionAnalysis, setPermissionAnalysis] =
   useState<PermissionAnalysisResponse["analysis"] | null>(null);
-  const [permissionLoading, setPermissionLoading] = useState(false);
   const [riskScan, setRiskScan] =
   useState<IamRiskScanResponse["scan"] | null>(null);
   const [riskScanLoading, setRiskScanLoading] = useState(false);
@@ -263,7 +262,7 @@ async function runIamRiskScan() {
     setRiskScanLoading(false);
   }
 }
-async function loadIamRiskHistory(accountId: string) {
+const loadIamRiskHistory = useCallback(async (accountId: string, signal?: AbortSignal) => {
   if (!accountId) return;
 
   setRiskHistoryLoading(true);
@@ -271,20 +270,22 @@ async function loadIamRiskHistory(accountId: string) {
 
   try {
     const response = await apiRequest<IamRiskHistoryResponse>(
-      `/iam/history/${accountId}`
+      `/iam/history/${accountId}`, { signal }
     );
+    if (signal?.aborted) return;
 
     setRiskHistory(response);
   } catch (error) {
+    if (signal?.aborted) return;
     setRiskHistoryError(
       error instanceof Error
         ? error.message
         : "Unable to load IAM risk history."
     );
   } finally {
-    setRiskHistoryLoading(false);
+    if (!signal?.aborted) setRiskHistoryLoading(false);
   }
-}
+}, []);
 
   useEffect(() => {
     async function loadAccounts() {
@@ -313,55 +314,57 @@ async function loadIamRiskHistory(accountId: string) {
     }
     void loadAccounts();
   }, []);
-    useEffect(() => {
-  if (!selectedAccountId) {
-    setIdentities([]);
-    setRoles([]);
-    setAssignments([]);
-    setPermissionAnalysis(null);
-    setRiskHistory(null);
-    setRiskHistoryError("");
-    return;
-  }
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
 
-  void loadIamRiskHistory(selectedAccountId);
+    async function loadIamData() {
+      setIdentities([]);
+      setRoles([]);
+      setAssignments([]);
+      setPermissionAnalysis(null);
+      setRiskHistory(null);
+      setRiskHistoryError("");
+      setRiskScan(null);
+      setIamError("");
+      if (!selectedAccountId) {
+        setIamLoading(false);
+        setRiskHistoryLoading(false);
+        return;
+      }
 
-  async function loadIamData() {
-    setIamLoading(true);
-    setIamError("");
+      setIamLoading(true);
+      void loadIamRiskHistory(selectedAccountId, signal);
+      const options = { params: { cloudAccountId: selectedAccountId }, signal };
+      try {
+        const [identityData, roleData, assignmentData, permissionData] =
+          await Promise.all([
+            apiRequest<IdentitiesResponse>("/iam/identities", options),
+            apiRequest<RolesResponse>("/iam/roles", options),
+            apiRequest<AssignmentsResponse>("/iam/assignments", options),
+            apiRequest<PermissionAnalysisResponse>("/iam/permission-analysis", options),
+          ]);
 
-    try {
-      const [identityData, roleData, assignmentData, permissionData] =
-        await Promise.all([
-          apiRequest<IdentitiesResponse>("/iam/identities", {
-            params: { cloudAccountId: selectedAccountId },
-          }),
-          apiRequest<RolesResponse>("/iam/roles", {
-            params: { cloudAccountId: selectedAccountId },
-          }),
-          apiRequest<AssignmentsResponse>("/iam/assignments", {
-            params: { cloudAccountId: selectedAccountId },
-          }),
-          apiRequest<PermissionAnalysisResponse>("/iam/permission-analysis", {
-            params: { cloudAccountId: selectedAccountId },
-          }),
-        ]);
-
-      setIdentities(identityData.identities);
-      setRoles(roleData.roles);
-      setAssignments(assignmentData.assignments);
-      setPermissionAnalysis(permissionData.analysis);
-    } catch (err) {
-      setIamError(
-        err instanceof Error ? err.message : "Unable to load IAM data."
-      );
-    } finally {
-      setIamLoading(false);
+        if (signal.aborted) return;
+        setIdentities(identityData.identities);
+        setRoles(roleData.roles);
+        setAssignments(assignmentData.assignments);
+        setPermissionAnalysis(permissionData.analysis);
+      } catch (err) {
+        if (!signal.aborted) {
+          setIamError(err instanceof Error ? err.message : "Unable to load IAM data.");
+        }
+      } finally {
+        if (!signal.aborted) setIamLoading(false);
+      }
     }
-  }
 
-  void loadIamData();
-}, [selectedAccountId]);
+    const timer = window.setTimeout(() => void loadIamData(), 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [selectedAccountId, loadIamRiskHistory]);
 
 const filteredIdentities = identities.filter((identity) => {
   const matchesSearch =
@@ -543,7 +546,7 @@ const roleIntelligence = roles.map((role) => {
             <div>
               <h3 className="text-lg font-semibold">IAM Risk Overview</h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                Run a security scan to calculate the account's IAM risk score.
+                Run a security scan to calculate the account&apos;s IAM risk score.
               </p>
             </div>
 
