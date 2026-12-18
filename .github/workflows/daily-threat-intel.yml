@@ -1,32 +1,62 @@
-name: Daily Threat Intelligence Sync
+name: CISA KEV Report
 
 on:
   schedule:
-    - cron: '30 4 * * *' # Runs daily at 10:00 AM IST (04:30 UTC)
-  workflow_dispatch:      # Lets you trigger it manually from the Actions tab
+    - cron: "30 4 * * *"
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
+
+concurrency:
+  group: kev-report
+  cancel-in-progress: false
 
 jobs:
-  update-threat-intel:
+  report:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout cloud-security-intelligence
-        uses: actions/checkout@v4
-
-      - name: Fetch latest CISA KEV advisory
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Download CISA catalog from its official mirror
         run: |
-          mkdir -p docs/threat-intel
-          DATE=$(date -u +"%Y-%m-%d")
-          curl -s https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json \
-            | jq -r '.vulnerabilities[-3:] | reverse | .[] | "### \(.cveID) — \(.vulnerabilityName)\n- **Vendor:** \(.vendorProject) (\(.product))\n- **Added:** \(.dateAdded)\n- **Summary:** \(.shortDescription)\n- **Action:** \(.requiredAction)\n"' \
-            > "docs/threat-intel/${DATE}.md"
-
-      - name: Commit and push to main
+          curl --fail --silent --show-error --location --retry 3 --retry-max-time 90 --max-time 30 \
+            https://raw.githubusercontent.com/cisagov/kev-data/refs/heads/develop/known_exploited_vulnerabilities.json \
+            --output "$RUNNER_TEMP/kev.json"
+      - name: Validate catalog and calculate report fingerprint
+        id: report
         run: |
-          git config user.name "manjunath-nova"
-          git config user.email "manjunath.noval@gmail.com"
-          git add docs/threat-intel/
-          git diff --staged --quiet || git commit -m "docs(threat-intel): sync daily CVE advisory feed"
-          git push
+          digest=$(python services/api/app/threat_intel.py "$RUNNER_TEMP/kev.json" "$RUNNER_TEMP/kev-report.json")
+          echo "name=kev-report-$digest" >> "$GITHUB_OUTPUT"
+      - name: Check for identical unexpired report
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ steps.report.outputs.name }}
+        run: |
+          ids=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name="$ARTIFACT_NAME" -F per_page=100 \
+            --jq '.artifacts[] | select(.expired == false) | .id')
+          if [ -n "$ids" ]; then
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+            echo "An identical unexpired report already exists." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish report when needed
+        if: steps.existing.outputs.upload == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.report.outputs.name }}
+          path: ${{ runner.temp }}/kev-report.json
+          if-no-files-found: error
+          retention-days: 30
