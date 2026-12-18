@@ -1,10 +1,50 @@
+# Environment
 .env
 .env.*
 !.env.example
+!.env.docker.example
 
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node.js and Next.js
 node_modules/
 .next/
+out/
 dist/
-coverage/cloudsec_backup.dump 
-.venv/ 
-__pycache__/ 
+build/
+coverage/
+*.tsbuildinfo
+
+# Database backups
+*.dump
+*.bak
+*.sql.gz
+*.sqlite3
+*.db
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.swp
+*.swo
+
+# Operating system
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.idea/
+.vscode/
