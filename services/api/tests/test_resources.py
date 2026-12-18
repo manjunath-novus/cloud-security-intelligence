@@ -34,9 +34,7 @@ def _login_as(client, user: User) -> None:
         "/api/auth/login",
         json={"email": user.email, "password": "test-password"},
     )
-    if response.status_code != 200:
-        # Fallback if tests override auth dependencies rather than password login
-        client.cookies.set("session_user_id", user.id)
+    assert response.status_code == 200, response.text
 
 
 def test_resources_are_scoped_by_cloud_account_organization(client, db_session) -> None:
@@ -89,18 +87,16 @@ def test_resources_are_scoped_by_cloud_account_organization(client, db_session) 
         "/api/resources?page=1&limit=20",
         headers={"X-Organization-Id": org_a.id},
     )
-    assert list_resp.status_code in (200, 401)
-    if list_resp.status_code == 200:
-        body = list_resp.json()
-        ids = {item["id"] for item in body.get("items", body if isinstance(body, list) else [])}
-        assert res_a.id in ids
-        assert res_b.id not in ids
+    assert list_resp.status_code == 200
+    ids = {item["id"] for item in list_resp.json()["items"]}
+    assert res_a.id in ids
+    assert res_b.id not in ids
 
-        detail_other = client.get(
-            f"/api/resources/{res_b.id}",
-            headers={"X-Organization-Id": org_a.id},
-        )
-        assert detail_other.status_code == 404
+    detail_other = client.get(
+        f"/api/resources/{res_b.id}",
+        headers={"X-Organization-Id": org_a.id},
+    )
+    assert detail_other.status_code == 404
 
 
 def test_resources_require_authentication(client) -> None:
@@ -147,17 +143,18 @@ def test_resources_pagination_and_filters(client, db_session) -> None:
     db_session.commit(); _login_as(client, user); headers = {"X-Organization-Id": org.id}
     query = "page=1" + chr(38) + "limit=1" + chr(38) + "provider=azure" + chr(38) + "search=storage-p-1"
     ok = client.get(f"/api/resources?{query}", headers=headers)
-    assert ok.status_code in (200, 401)
-    if ok.status_code == 200:
-        body = ok.json()
-        items = body.get("items", body if isinstance(body, list) else [])
-        assert len(items) <= 1
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["pagination"]["total"] == 1
+    assert len(body["items"]) == 1
+    assert body["items"][0]["name"] == "storage-p-1"
     assert client.get("/api/resources?page=0" + chr(38) + "limit=10", headers=headers).status_code == 422
     assert client.get("/api/resources?limit=101", headers=headers).status_code == 422
 
 
 def test_resources_list_empty_filter_returns_zero_total(client, db_session) -> None:
     org, user, _ = _create_org_and_user(db_session, suffix="empty")
+    db_session.commit()
     _login_as(client, user)
     resp = client.get("/api/resources?provider=AWS&search=does-not-exist", headers={"X-Organization-Id": org.id})
     assert resp.status_code == 200
@@ -209,3 +206,88 @@ def test_resources_get_returns_owned_resource_detail(client, db_session) -> None
     body = payload.get("resource", payload)
     assert body["id"] == res.id
     assert body["provider"] == "AZURE"
+
+
+def test_discovered_azure_metadata_can_be_scanned(client, db_session) -> None:
+    org, user, _ = _create_org_and_user(db_session, suffix="metadata")
+    account = CloudAccount(
+        id=f"acct-meta-{uuid.uuid4().hex[:8]}",
+        organizationId=org.id,
+        provider="AZURE",
+        name="Metadata demo",
+        accountId="sub-meta",
+    )
+    db_session.add(account)
+    db_session.commit()
+    _login_as(client, user)
+    headers = {"X-Organization-Id": org.id}
+    discovered = client.post(f"/api/resources/discover/{account.id}", headers=headers)
+    assert discovered.status_code == 200
+    items = discovered.json()["items"]
+    assert len(items) == 4
+    assert all(item["metadata"] for item in items)
+    assert all(item["discoverySource"] == "SIMULATED" for item in items)
+
+    scan = client.post(
+        "/api/security/scan/evaluate",
+        headers=headers,
+        json={"cloudAccountId": account.id, "resources": items},
+    )
+    assert scan.status_code == 200
+    assert scan.json()["findingsDetected"] == 4
+    assert scan.json()["riskScore"] == 73
+
+    # Rediscovery updates metadata on the existing records instead of inserting duplicates.
+    db_session.expire_all()
+    row = db_session.get(CloudResource, items[0]["id"])
+    assert row is not None
+    row.metadata_ = {}
+    db_session.commit()
+    repeat = client.post(f"/api/resources/discover/{account.id}", headers=headers)
+    assert repeat.status_code == 200
+    assert {x["id"] for x in repeat.json()["items"]} == {x["id"] for x in items}
+    db_session.expire_all()
+    assert db_session.get(CloudResource, row.id).metadata_
+
+
+def test_discovery_source_filter_is_tenant_scoped(client, db_session) -> None:
+    org, user, _ = _create_org_and_user(db_session, suffix="source")
+    other_org, _, _ = _create_org_and_user(db_session, suffix="other-source")
+    accounts = [
+        CloudAccount(
+            id=uuid.uuid4().hex,
+            organizationId=owner.id,
+            provider="AZURE",
+            name=f"Source {owner.id}",
+            accountId=uuid.uuid4().hex,
+        )
+        for owner in (org, other_org)
+    ]
+    db_session.add_all(accounts)
+    db_session.flush()
+    db_session.add_all(
+        [
+            CloudResource(
+                id=uuid.uuid4().hex,
+                cloudAccountId=accounts[index].id,
+                provider="AZURE",
+                providerResourceId=uuid.uuid4().hex,
+                name=name,
+                resourceType="STORAGE_ACCOUNT",
+                discoverySource=source,
+            )
+            for index, name, source in (
+                (0, "owned-simulated", "simulated"),
+                (0, "owned-live", "LIVE"),
+                (1, "other-live", "LIVE"),
+            )
+        ]
+    )
+    db_session.commit()
+    _login_as(client, user)
+    headers = {"X-Organization-Id": org.id}
+    for source, expected in (("SIMULATED", "owned-simulated"), ("LIVE", "owned-live")):
+        response = client.get(f"/api/resources?discoverySource={source}", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["pagination"]["total"] == 1
+        assert [item["name"] for item in response.json()["items"]] == [expected]

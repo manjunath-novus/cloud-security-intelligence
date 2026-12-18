@@ -1,5 +1,7 @@
 # Cloud Security Intelligence
 
+[![Backend CI](https://github.com/manjunath-novus/cloud-security-intelligence/actions/workflows/backend-ci.yml/badge.svg)](https://github.com/manjunath-novus/cloud-security-intelligence/actions/workflows/backend-ci.yml)
+
 A multi-tenant cloud security engineering project built with FastAPI, PostgreSQL and Next.js. It evaluates Azure resource metadata, identifies IAM risks and tracks findings and remediation decisions across organizations.
 
 [Architecture](#architecture) · [Local setup](#local-development) · [Security demo](#try-the-security-workflow) · [Tests](#testing)
@@ -70,7 +72,7 @@ git clone https://github.com/manjunath-novus/cloud-security-intelligence.git
 cd cloud-security-intelligence
 if not exist .env copy .env.example .env
 py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r services\api\requirements.txt
+.venv\Scripts\python.exe -m pip install -r services\api\requirements.lock
 .venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
@@ -180,14 +182,14 @@ Run from the repository root:
 
 ```cmd
 set PYTHONPATH=services\api
-.venv\Scripts\python.exe -m pytest services\api\tests -q
+.venv\Scripts\python.exe -m pytest services\api\tests -q -W error::sqlalchemy.exc.SAWarning
 ```
 
-The API suite exercises authentication, tenant scoping, resource discovery, CSPM scoring, finding events and IAM remediation. Its current fixture uses in-memory SQLite; PostgreSQL integration and migration validation remain planned.
+GitHub Actions runs these tests on Python 3.12 using pinned dependencies. The API suite exercises authentication, tenant scoping, resource discovery, CSPM scoring, finding events and IAM remediation. Its current fixture uses in-memory SQLite; PostgreSQL integration and migration validation remain planned.
 
 ## Limitations and roadmap
 
-- Add application CI and PostgreSQL integration tests.
+- Expand backend CI with PostgreSQL integration tests and a frontend build.
 - Introduce explicit schema migrations.
 - Complete dashboard authentication and tenant selection.
 - Extract detection and persistence logic from route handlers.

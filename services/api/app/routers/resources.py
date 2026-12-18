@@ -29,8 +29,8 @@ def _serialize_resource(resource: CloudResource, account: CloudAccount | None = 
         "name": resource.name,
         "resourceType": resource.resourceType,
         "region": resource.region,
-        "discoverySource": getattr(resource, "discoverySource", "simulated"),
-        "metadata": resource.metadataJson if hasattr(resource, "metadataJson") else {},
+        "discoverySource": resource.discoverySource.upper(),
+        "metadata": resource.metadata_,
         "createdAt": resource.createdAt.isoformat() if getattr(resource, "createdAt", None) else None,
         "updatedAt": resource.updatedAt.isoformat() if getattr(resource, "updatedAt", None) else None,
     }
@@ -61,7 +61,7 @@ def _simulated_resources_for_account(account: CloudAccount) -> list[dict[str, An
                 "name": f"nsg-ssh-{account.id[:6]}",
                 "resourceType": "Microsoft.Network/networkSecurityGroups",
                 "region": "eastus",
-                "metadataJson": {"openPorts": [22]},
+                "metadataJson": {"openInboundPorts": [22], "sourceAddressPrefix": "0.0.0.0/0"},
             },
             {
                 "providerResourceId": f"/subscriptions/{scope}/resourceGroups/rg-sec/providers/Microsoft.KeyVault/vaults/kv-{account.id[:6]}",
@@ -100,6 +100,7 @@ def list_resources(
     provider: str | None = Query(default=None),
     resourceType: str | None = Query(default=None),
     cloudAccountId: str | None = Query(default=None),
+    discoverySource: str | None = Query(default=None),
 ) -> dict[str, Any]:
     org_id = tenant.organization.id
 
@@ -117,6 +118,9 @@ def list_resources(
 
     if provider and provider != "all":
         stmt = stmt.where(CloudAccount.provider == provider.upper())
+
+    if discoverySource and discoverySource.lower() != "all":
+        stmt = stmt.where(func.upper(CloudResource.discoverySource) == discoverySource.upper())
 
     if search and search.strip():
         pattern = f"%{search.strip()}%"
@@ -192,7 +196,9 @@ def discover_resources(
 
     for item in templates:
         existing = db.scalar(
-            select(CloudResource).where(
+            select(CloudResource)
+            .join(CloudAccount, CloudResource.cloudAccountId == CloudAccount.id)
+            .where(
                 CloudAccount.organizationId == org_id,
                 CloudResource.cloudAccountId == account.id,
                 CloudResource.providerResourceId == item["providerResourceId"],
@@ -202,28 +208,23 @@ def discover_resources(
             existing.name = item["name"]
             existing.resourceType = item["resourceType"]
             existing.region = item["region"]
-            if hasattr(existing, "metadataJson"):
-                existing.metadataJson = item["metadataJson"]
-            if hasattr(existing, "updatedAt"):
-                existing.updatedAt = now
+            existing.metadata_ = item["metadataJson"]
+            existing.provider = account.provider
+            existing.discoverySource = "SIMULATED"
+            existing.updatedAt = now
             upserted.append(existing)
         else:
-            kwargs: dict[str, Any] = {
-                "id": secrets.token_hex(16),
-                "cloudAccountId": account.id,
-                "providerResourceId": item["providerResourceId"],
-                "name": item["name"],
-                "resourceType": item["resourceType"],
-                "region": item["region"],
-            }
-            if hasattr(CloudResource, "discoverySource"):
-                kwargs["discoverySource"] = "simulated"
-            if hasattr(CloudResource, "metadataJson"):
-                kwargs["metadataJson"] = item["metadataJson"]
-            kwargs.setdefault("provider", account.provider)
-            if not kwargs.get("provider"):
-                kwargs["provider"] = account.provider
-            resource = CloudResource(**kwargs)
+            resource = CloudResource(
+                id=secrets.token_hex(16),
+                cloudAccountId=account.id,
+                providerResourceId=item["providerResourceId"],
+                name=item["name"],
+                resourceType=item["resourceType"],
+                region=item["region"],
+                provider=account.provider,
+                metadata_=item["metadataJson"],
+                discoverySource="SIMULATED",
+            )
             db.add(resource)
             upserted.append(resource)
 
