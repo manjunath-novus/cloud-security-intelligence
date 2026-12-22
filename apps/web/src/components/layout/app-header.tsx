@@ -3,15 +3,13 @@
 
 import { useTheme } from "next-themes";
 import {
-  Bell,
   ChevronRight,
   Moon,
-  Search,
   Sun,
 } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { WorkspaceControls } from "@/components/providers/session";
 
 type AppHeaderProps = {
   title: string;
@@ -46,30 +44,7 @@ export function AppHeader({ title, description }: AppHeaderProps) {
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <div className="relative hidden w-56 lg:block xl:w-72">
-          <Search
-            size={16}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            placeholder="Search workspace..."
-            aria-label="Search workspace"
-            className="h-9 border-border bg-card pl-9 text-xs"
-            disabled
-          />
-        </div>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Notifications"
-          disabled
-          className="text-muted-foreground"
-        >
-          <Bell size={18} />
-        </Button>
-
+        <WorkspaceControls />
         <Button
           type="button"
           variant="outline"

@@ -28,7 +28,7 @@ export function getActiveOrganizationId(): string | null {
     return null;
   }
 
-  return window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY);
+  return window.sessionStorage.getItem(ACTIVE_ORG_STORAGE_KEY);
 }
 
 export function setActiveOrganizationId(organizationId: string): void {
@@ -36,7 +36,7 @@ export function setActiveOrganizationId(organizationId: string): void {
     return;
   }
 
-  window.localStorage.setItem(ACTIVE_ORG_STORAGE_KEY, organizationId);
+  window.sessionStorage.setItem(ACTIVE_ORG_STORAGE_KEY, organizationId);
 }
 
 export function clearActiveOrganizationId(): void {
@@ -44,7 +44,7 @@ export function clearActiveOrganizationId(): void {
     return;
   }
 
-  window.localStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
+  window.sessionStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
 }
 
 type ApiOptions = RequestInit & {
@@ -148,6 +148,7 @@ export async function apiRequest<T>(
   if (!response.ok) {
     if (response.status === 401 && !skipOrganizationHeader) {
       clearActiveOrganizationId();
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("csi:expired"));
     }
 
     throw new ApiError(
@@ -160,8 +161,11 @@ export async function apiRequest<T>(
   return data as T;
 }
 
-export async function getCurrentUser(): Promise<{ user: AuthUser }> {
-  return apiRequest<{ user: AuthUser }>("/auth/me", {
+export async function getCurrentUser() {
+  return apiRequest<{
+    user: AuthUser;
+    organizations: (OrganizationSummary & { role: string })[];
+  }>("/auth/me", {
     skipOrganizationHeader: true,
   });
 }
