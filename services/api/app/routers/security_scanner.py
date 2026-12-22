@@ -1,19 +1,12 @@
 from datetime import datetime, timezone
 import secrets
 from typing import Annotated, Any
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as DbSession
 from app.core.database import get_db
 from app.core.security import TenantContext, require_organization, require_organization_admin
-from app.models import (
-    CloudAccount,
-    CloudResource,
-    FindingStatus,
-    SecurityFinding,
-    SecuritySeverity,
-)
 from app.models import (
     CloudAccount,
     CloudResource,
@@ -157,6 +150,12 @@ def evaluate_cloud_posture(
             db.add(resource_row)
             db.flush()
 
+        else:
+            resource_row.name = item.name
+            resource_row.resourceType = item.resourceType
+            resource_row.region = item.region
+            resource_row.metadata_ = item.metadata
+
         for rule_hit in evaluate_azure_cspm_rules(item):
             raw_risk_score += SEVERITY_WEIGHTS[rule_hit["severity"]]
             existing_finding = db.scalar(
@@ -180,6 +179,18 @@ def evaluate_cloud_posture(
                 db.add(existing_finding)
             else:
                 existing_finding.lastDetectedAt = datetime.now(timezone.utc)
+                existing_finding.description = rule_hit["description"]
+                existing_finding.evidence = rule_hit["evidence"]
+                if existing_finding.status == FindingStatus.RESOLVED:
+                    existing_finding.status = FindingStatus.OPEN
+                    existing_finding.resolvedAt = None
+                    db.add(SecurityFindingEvent(
+                        id=secrets.token_hex(16), securityFindingId=existing_finding.id,
+                        eventType="REOPENED", fromStatus=FindingStatus.RESOLVED,
+                        toStatus=FindingStatus.OPEN, actorType="SYSTEM",
+                        actorUserId=tenant.user.id, createdAt=existing_finding.lastDetectedAt,
+                        note="The same rule matched during a subsequent scan.",
+                    ))
 
             detected_findings.append(
                 {
@@ -213,34 +224,106 @@ def evaluate_cloud_posture(
     }
 
 
+@router.post("/scan/inventory/{account_id}")
+def scan_inventory(
+    account_id: str,
+    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict[str, Any]:
+    account = db.scalar(select(CloudAccount).where(
+        CloudAccount.id == account_id, CloudAccount.organizationId == tenant.organization.id
+    ))
+    if not account:
+        raise HTTPException(404, "Cloud account not found.")
+    if not account.isActive or account.provider != "AZURE":
+        raise HTTPException(409, "Choose an active Azure account to run the Azure rules.")
+    resources = db.scalars(select(CloudResource).where(
+        CloudResource.cloudAccountId == account_id
+    ).order_by(CloudResource.id)).all()
+    if not resources:
+        raise HTTPException(409, "Discover resources in Resource Inventory before scanning.")
+    payload = EvaluateScanRequest(cloudAccountId=account_id, resources=[
+        ResourceScanInput(
+            providerResourceId=r.providerResourceId, name=r.name,
+            resourceType=r.resourceType, region=r.region, metadata=r.metadata_,
+        )
+        for r in resources
+    ])
+    return evaluate_cloud_posture(payload, tenant, db)
+
+
 @router.get("/findings")
 def list_security_findings(
     tenant: Annotated[TenantContext, Depends(require_organization)],
     db: Annotated[DbSession, Depends(get_db)],
+    page: int = Query(1, ge=1),
+    limit: int | None = Query(None, ge=1, le=100),
+    cloudAccountId: str | None = None,
+    provider: str | None = None,
+    severity: SecuritySeverity | None = None,
+    finding_status: FindingStatus | None = Query(None, alias="status"),
+    resourceType: str | None = None,
+    search: str | None = None,
 ) -> dict[str, Any]:
     stmt = (
-        select(SecurityFinding)
-        .join(CloudResource, SecurityFinding.cloudResourceId == CloudResource.id)
-        .join(CloudAccount, CloudResource.cloudAccountId == CloudAccount.id)
+        select(SecurityFinding, CloudResource, CloudAccount)
+        .join_from(SecurityFinding, CloudResource, SecurityFinding.cloudResourceId == CloudResource.id)
+        .join_from(CloudResource, CloudAccount, CloudResource.cloudAccountId == CloudAccount.id)
         .where(CloudAccount.organizationId == tenant.organization.id)
-        .order_by(SecurityFinding.createdAt.desc())
     )
-    findings = db.scalars(stmt).all()
-
+    if cloudAccountId:
+        stmt = stmt.where(CloudAccount.id == cloudAccountId)
+    if provider:
+        stmt = stmt.where(CloudAccount.provider == provider.upper())
+    if severity:
+        stmt = stmt.where(SecurityFinding.severity == severity)
+    if finding_status:
+        stmt = stmt.where(SecurityFinding.status == finding_status)
+    if resourceType:
+        stmt = stmt.where(CloudResource.resourceType == resourceType)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        stmt = stmt.where(or_(
+            SecurityFinding.title.ilike(pattern), SecurityFinding.ruleId.ilike(pattern),
+            CloudResource.name.ilike(pattern), SecurityFinding.description.ilike(pattern),
+        ))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    stmt = stmt.order_by(SecurityFinding.createdAt.desc(), SecurityFinding.id)
+    # Existing API clients without pagination expect the full result.
+    if limit is not None:
+        stmt = stmt.offset((page - 1) * limit).limit(limit)
+    else:
+        page, limit = 1, max(1, total)
+    rows = db.execute(stmt).all()
     return {
-        "count": len(findings),
+        "count": total,
+        "pagination": {
+            "page": page, "limit": limit, "total": total,
+            "totalPages": max(1, (total + limit - 1) // limit),
+        },
         "findings": [
             {
-                "id": f.id,
-                "ruleId": f.ruleId,
-                "title": f.title,
-                "severity": f.severity.value,
-                "status": f.status.value,
-                "remediation": f.remediation,
+                "id": f.id, "ruleId": f.ruleId, "title": f.title,
+                "severity": f.severity.value, "status": f.status.value,
+                "description": f.description, "evidence": f.evidence,
+                "remediation": f.remediation, "cloudResourceId": r.id,
+                "firstDetectedAt": f.firstDetectedAt, "lastDetectedAt": f.lastDetectedAt,
+                "resolvedAt": f.resolvedAt, "createdAt": f.createdAt, "updatedAt": f.updatedAt,
+                "cloudResource": {
+                    "id": r.id, "name": r.name, "resourceType": r.resourceType,
+                    "providerResourceId": r.providerResourceId, "region": r.region,
+                    "provider": a.provider, "discoverySource": r.discoverySource,
+                    "cloudAccountId": a.id,
+                    "cloudAccount": {
+                        "id": a.id, "name": a.name, "environment": a.environment,
+                        "provider": a.provider, "accountId": a.accountId,
+                    },
+                },
             }
-            for f in findings
+            for f, r, a in rows
         ],
     }
+
 
 class FindingTransitionRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
@@ -281,6 +364,7 @@ def acknowledge_finding(
     event = SecurityFindingEvent(
         id=secrets.token_hex(16),
         securityFindingId=finding.id,
+        createdAt=datetime.now(timezone.utc),
         eventType="ACKNOWLEDGED",
         fromStatus=prev_status,
         toStatus=FindingStatus.ACKNOWLEDGED,
@@ -321,6 +405,7 @@ def resolve_finding(
     event = SecurityFindingEvent(
         id=secrets.token_hex(16),
         securityFindingId=finding.id,
+        createdAt=datetime.now(timezone.utc),
         eventType="RESOLVED",
         fromStatus=prev_status,
         toStatus=FindingStatus.RESOLVED,
@@ -363,6 +448,8 @@ def list_finding_audit_events(
                 "id": e.id,
                 "eventType": e.eventType,
                 "actorUserId": e.actorUserId,
+                "actorType": e.actorType,
+                "createdAt": e.createdAt,
                 "previousStatus": e.fromStatus.value if e.fromStatus else None,
                 "newStatus": e.toStatus.value if e.toStatus else None,
                 "note": e.note,

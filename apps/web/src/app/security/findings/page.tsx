@@ -50,7 +50,6 @@ type CloudResource = {
   resourceType: string;
   provider: Provider;
   region: string | null;
-  metadata: Record<string, unknown>;
   discoverySource: DiscoverySource;
   cloudAccount?: {
     id: string;
@@ -97,26 +96,22 @@ type SecurityFinding = {
   updatedAt: string;
   cloudResource: CloudResource | null;
   cloudIdentity: CloudIdentity | null;
-  acknowledgedAt: string | null;
-  resolutionNote: string | null;
 };
 
 type FindingEvent = {
   id: string;
-  findingId: string;
   eventType: string;
-  fromStatus: FindingStatus | null;
-  toStatus: FindingStatus | null;
+  previousStatus: FindingStatus | null;
+  newStatus: FindingStatus | null;
   note: string | null;
   actorType: "USER" | "SYSTEM";
-  actorId: string | null;
+  actorUserId: string | null;
   createdAt: string;
 };
 
 type FindingHistory = {
-  id: string;
-  title: string;
-  history: FindingEvent[];
+  findingId: string;
+  events: FindingEvent[];
 };
 
 type FindingsResponse = {
@@ -126,10 +121,10 @@ type FindingsResponse = {
 };
 
 type ScanResponse = {
-  accountName?: string;
-  resourcesScanned?: number;
-  findingsCreated?: number;
-  findingsUpdated?: number;
+  resourcesEvaluated: number;
+  findingsDetected: number;
+  riskScore: number;
+  riskLevel: string;
 };
 
 type Pagination = {
@@ -300,7 +295,7 @@ export default function SecurityFindingsPage() {
 
     try {
       const data = await apiRequest<FindingHistory>(
-        `/security/findings/${findingId}/history`, { signal }
+        `/security/findings/${findingId}/events`, { signal }
       );
       if (!signal?.aborted) setHistory(data);
     } catch (err) {
@@ -442,16 +437,15 @@ export default function SecurityFindingsPage() {
 
     try {
       const data = await apiRequest<ScanResponse>(
-        `/security/scan/${accountId}`,
+        `/security/scan/inventory/${accountId}`,
         { method: "POST" }
       );
 
       await loadFindings();
+      if (selectedFindingId) await loadFindingHistory(selectedFindingId);
       setSuccess(
-        `Scan completed for ${data.accountName || "the selected account"}. ` +
-          `${data.resourcesScanned ?? 0} resources scanned; ` +
-          `${data.findingsCreated ?? 0} findings created and ` +
-          `${data.findingsUpdated ?? 0} updated.`
+        `Scanned ${data.resourcesEvaluated} resources. ${data.findingsDetected} findings. ` +
+          `Risk score: ${data.riskScore}/100 (${data.riskLevel}).`
       );
     } catch (err) {
       setError(
@@ -470,6 +464,7 @@ export default function SecurityFindingsPage() {
     try {
       await apiRequest<unknown>(`/security/findings/${findingId}/acknowledge`, {
         method: "PATCH",
+        body: JSON.stringify({}),
       });
 
       await loadFindings();
@@ -495,7 +490,7 @@ export default function SecurityFindingsPage() {
     try {
       await apiRequest<unknown>(`/security/findings/${findingId}/resolve`, {
         method: "PATCH",
-        body: JSON.stringify({ resolutionNote }),
+        body: JSON.stringify({ note: resolutionNote }),
       });
 
       await loadFindings();
@@ -1018,7 +1013,8 @@ export default function SecurityFindingsPage() {
           <FindingDetails
             finding={selectedFinding}
             onClose={() => setSelectedFinding(null)}
-            history={history}
+            key={selectedFinding.id}
+            history={history?.findingId === selectedFinding.id ? history : null}
             historyLoading={historyLoading}
             actionLoading={actionLoading}
             onAcknowledge={acknowledgeFinding}
@@ -1148,6 +1144,9 @@ function FindingDetails({
   const [resolutionNote, setResolutionNote] = useState("");
   const [showResolutionForm, setShowResolutionForm] = useState(false);
 
+  const events = history?.findingId === finding.id ? history.events : [];
+  const acknowledgedAt = events.filter(e => e.eventType === "ACKNOWLEDGED").at(-1)?.createdAt;
+  const savedNote = finding.status === "RESOLVED" ? events.at(-1)?.note : null;
   const resource = finding.cloudResource;
   const source = getDiscoverySource(finding);
 
@@ -1309,13 +1308,13 @@ function FindingDetails({
                   onChange={(event) => setResolutionNote(event.target.value)}
                   placeholder="Describe how this security issue was addressed..."
                   rows={4}
-                  maxLength={1000}
+                  maxLength={500}
                   className="w-full resize-y rounded-lg border border-border bg-background p-3 text-xs leading-5 outline-none transition placeholder:text-muted-foreground focus:border-primary"
                 />
 
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-[11px] text-muted-foreground">
-                    {resolutionNote.trim().length}/1000 characters · Minimum 5
+                    {resolutionNote.trim().length}/500 characters · Minimum 5
                   </span>
 
                   <button
@@ -1344,13 +1343,13 @@ function FindingDetails({
               </div>
             )}
 
-            {finding.resolutionNote && (
+            {savedNote && (
               <div className="mt-4 border-t border-border pt-3">
                 <p className="text-[11px] font-medium text-muted-foreground">
                   Resolution note
                 </p>
                 <p className="mt-1 text-xs leading-5">
-                  {finding.resolutionNote}
+                  {savedNote}
                 </p>
               </div>
             )}
@@ -1482,10 +1481,10 @@ function FindingDetails({
                 title="Last observed"
                 date={formatDate(finding.lastDetectedAt)}
               />
-              {finding.acknowledgedAt && (
+              {acknowledgedAt && (
                 <TimelineItem
                   title="Acknowledged"
-                  date={formatDate(finding.acknowledgedAt)}
+                  date={formatDate(acknowledgedAt)}
                 />
               )}
               {finding.resolvedAt && (
@@ -1504,7 +1503,7 @@ function FindingDetails({
 
               {history && (
                 <span className="text-[10px] text-muted-foreground">
-                  {history.history.length} events
+                  {history.events.length} events
                 </span>
               )}
             </div>
@@ -1513,9 +1512,9 @@ function FindingDetails({
               <p className="mt-3 text-xs text-muted-foreground">
                 Loading audit history...
               </p>
-            ) : history?.history.length ? (
+            ) : history?.events.length ? (
               <div className="mt-4 space-y-4 border-l border-border pl-4">
-                {history.history.map((event) => (
+                {history.events.map((event) => (
                   <div key={event.id} className="relative">
                     <span
                       className={`absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-card ${
@@ -1535,9 +1534,9 @@ function FindingDetails({
                       Actor: {event.actorType}
                     </p>
 
-                    {event.fromStatus && event.toStatus && (
+                    {event.previousStatus && event.newStatus && (
                       <p className="mt-1 text-[11px] text-muted-foreground">
-                        {event.fromStatus} → {event.toStatus}
+                        {event.previousStatus} → {event.newStatus}
                       </p>
                     )}
 

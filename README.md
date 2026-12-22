@@ -68,6 +68,8 @@ Requirements: Python 3.12, Node.js 24, npm and Docker Compose v2. The following 
 
 ### 1. Clone and configure
 
+If you already have a working copy or extracted a source ZIP, open its root and skip the first two commands.
+
 ```cmd
 git clone https://github.com/manjunath-novus/cloud-security-intelligence.git
 cd cloud-security-intelligence
@@ -105,6 +107,20 @@ npm run dev
 Open http://localhost:3000. For a fresh database, choose **Set up the initial owner**, use the setup key from your local environment and enter a fictional organization and owner. For an existing database, sign in. Use the organization menu in the header to switch between active memberships.
 
 ## Try the security workflow
+
+### Dashboard demo
+
+Use a fresh local workspace with the owner account. These steps use fictional data and require no cloud credentials.
+
+1. In **Cloud Accounts**, register an Azure account called `Azure Demo` with account ID `demo-123`. Leave the region empty.
+2. In **Resource Inventory**, select **Azure Demo** and choose **Run discovery**. Four simulated resources should appear.
+3. In **Security Findings**, select **Azure Demo** in the account filter and choose **Run security scan**. Expect four findings and a high risk score of 73/100. The rules contribute 25, 25, 15 and 8 points.
+4. Choose **Investigate**, **Acknowledge**, then **Resolve finding**. Enter a note and confirm. The audit history records both actions. Scanning unchanged inventory again reopens the matching finding. Resolving a finding does not change the source configuration.
+5. In **IAM Intelligence**, select the demo account and choose **Run sample scan**. An empty account gets one synthetic operator with three risks and a score of 70/100. Subsequent scans evaluate the saved identities. The view shows current state only.
+6. Choose **Request remediation**, **Approve**, then **Record verification**. Refresh to check that the decision persisted. Verification is a manual record. It does not alter the operator's actual privileges.
+7. Sign out and sign back in to confirm that the organization and accounts load without developer tools.
+
+### API walkthrough
 
 For an API-only walkthrough, use http://localhost:5000/docs. If you already created the owner, sign in with the same hostname and use `GET /api/auth/me` to find your organization ID. Continue at step 3.
 
@@ -159,15 +175,19 @@ Organization-scoped endpoints require `X-Organization-Id` and a valid session; w
 | GET | /api/resources |
 | POST | /api/resources/discover/{account_id} |
 | POST | /api/security/scan/evaluate |
+| POST | /api/security/scan/inventory/{account_id} |
 | GET | /api/security/findings |
 | PATCH | /api/security/findings/{id}/acknowledge |
 | PATCH | /api/security/findings/{id}/resolve |
 | GET | /api/security/findings/{id}/events |
 | GET | /api/security/summary |
 | POST | /api/iam/risk/scan |
+| GET | /api/iam/snapshot/{account_id} |
 | POST | /api/iam/remediations |
 | PATCH | /api/iam/remediations/{id}/review |
 | POST | /api/iam/remediations/{id}/verify |
+
+When submitting an IAM scan, supply the current state of each included principal. An explicit `assignments` list replaces that principal’s existing grants. An empty list clears them. Omitting the field preserves their current grants. Principals absent from a scan remain in the account snapshot.
 
 ## Testing
 

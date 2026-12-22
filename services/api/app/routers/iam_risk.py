@@ -3,8 +3,8 @@ import secrets
 from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session as DbSession, selectinload
 from app.core.database import get_db
 from app.core.security import TenantContext, require_organization, require_organization_admin
 from app.models import (
@@ -118,6 +118,61 @@ def evaluate_identity_risks(identity: IdentityScanInput) -> list[dict[str, Any]]
     return risks
 
 
+@router.get("/snapshot/{account_id}")
+def iam_snapshot(
+    account_id: str,
+    tenant: Annotated[TenantContext, Depends(require_organization)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict[str, Any]:
+    account = db.scalar(select(CloudAccount).where(
+        CloudAccount.organizationId == tenant.organization.id, CloudAccount.id == account_id
+    ))
+    if not account:
+        raise HTTPException(404, "Cloud account not found.")
+    identities = db.scalars(
+        select(CloudIdentity).where(CloudIdentity.cloudAccountId == account_id)
+        .options(selectinload(CloudIdentity.role_assignments))
+        .order_by(CloudIdentity.displayName, CloudIdentity.id)
+    ).all()
+    risks = []
+    records = []
+    for identity in identities:
+        item = IdentityScanInput(
+            principalId=identity.principalId, displayName=identity.displayName,
+            principalType=identity.principalType, isEnabled=identity.isEnabled,
+            mfaEnabled=identity.mfaEnabled, lastSignInAt=identity.lastSignInAt,
+            assignments=[
+                RoleAssignmentInput(roleName=a.roleName, scope=a.scope, permissions=a.permissions)
+                for a in identity.role_assignments
+            ],
+        )
+        records.append({"id": identity.id, **item.model_dump()})
+        for risk in evaluate_identity_risks(item):
+            risks.append({"cloudIdentityId": identity.id, "displayName": identity.displayName, **risk})
+    requests = db.scalars(
+        select(IamRemediationRequest)
+        .join(CloudIdentity, CloudIdentity.id == IamRemediationRequest.cloudIdentityId)
+        .where(
+            CloudIdentity.cloudAccountId == account_id,
+            IamRemediationRequest.organizationId == tenant.organization.id,
+        )
+        .order_by(IamRemediationRequest.createdAt.desc(), IamRemediationRequest.id)
+    ).all()
+    return {
+        "identities": records,
+        "risks": risks,
+        "iamRiskScore": min(100, sum(r["weight"] for r in risks)),
+        "remediations": [
+            {
+                "id": req.id, "cloudIdentityId": req.cloudIdentityId,
+                "ruleId": req.ruleId, "proposedAction": req.proposedAction,
+                "status": req.status.value,
+            }
+            for req in requests
+        ],
+    }
+
+
 @router.post("/risk/scan")
 def scan_iam_risks(
     payload: IamRiskScanRequest,
@@ -136,6 +191,11 @@ def scan_iam_risks(
             detail="Cloud account not found in the active organization.",
         )
 
+    if not account.isActive:
+        raise HTTPException(409, "Choose an active account.")
+    if len({i.principalId for i in payload.identities}) != len(payload.identities):
+        raise HTTPException(422, "Each principal may appear only once in a scan.")
+
     detected_risks: list[dict[str, Any]] = []
     total_weight = 0
 
@@ -146,6 +206,7 @@ def scan_iam_risks(
                 CloudIdentity.principalId == item.principalId,
             )
         )
+        replace_grants = "assignments" in item.model_fields_set
         if not identity_row:
             identity_row = CloudIdentity(
                 id=secrets.token_hex(16),
@@ -160,7 +221,25 @@ def scan_iam_risks(
             db.add(identity_row)
             db.flush()
 
-        for assign in item.assignments:
+        else:
+            identity_row.displayName = item.displayName
+            identity_row.principalType = item.principalType
+            identity_row.isEnabled = item.isEnabled
+            identity_row.mfaEnabled = item.mfaEnabled
+            identity_row.lastSignInAt = item.lastSignInAt
+            # Assignments describe the current state for each submitted principal.
+            # Leave existing grants intact when a partial input omits assignments.
+            if replace_grants:
+                db.execute(delete(CloudRoleAssignment).where(
+                    CloudRoleAssignment.cloudIdentityId == identity_row.id
+                ))
+            else:
+                item.assignments = [
+                    RoleAssignmentInput(roleName=a.roleName, scope=a.scope, permissions=a.permissions)
+                    for a in identity_row.role_assignments
+                ]
+
+        for assign in item.assignments if replace_grants else []:
             db.add(
                 CloudRoleAssignment(
                     id=secrets.token_hex(16),

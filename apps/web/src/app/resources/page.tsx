@@ -48,6 +48,7 @@ type CloudResource = {
   discoverySource: DiscoverySource;
   createdAt: string;
   updatedAt: string;
+  accountName?: string;
   cloudAccount?: {
     id: string;
     name: string;
@@ -401,6 +402,7 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
             </div>
 
             <select
+              aria-label="Cloud account"
               value={selectedAccount}
               onChange={(event) => {
                 setSelectedAccount(event.target.value);
@@ -603,7 +605,7 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
               <Detail label="Region" value={selectedResource.region || "Not specified"} />
               <Detail
                 label="Cloud account"
-                value={selectedResource.cloudAccount?.name || selectedResource.cloudAccountId}
+                value={selectedResource.accountName || selectedResource.cloudAccount?.name || selectedResource.cloudAccountId}
               />
               <Detail label="Discovery source" value={selectedResource.discoverySource} />
               <Detail label="Created" value={formatDate(selectedResource.createdAt)} />
