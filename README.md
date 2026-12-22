@@ -102,11 +102,11 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:3000. The dashboard expects an authenticated local session and active organization. The frontend currently has no complete login/organization-selection UI; use the API setup below. Frontend dependency locking and build verification are future improvements.
+Open http://localhost:3000. For a fresh database, choose **Set up the initial owner**, use the setup key from your local environment and enter a fictional organization and owner. For an existing database, sign in. Use the organization menu in the header to switch between active memberships.
 
 ## Try the security workflow
 
-Use the API documentation at http://localhost:5000/docs.
+For an API-only walkthrough, use http://localhost:5000/docs. If you already created the owner, sign in with the same hostname and use `GET /api/auth/me` to find your organization ID. Continue at step 3.
 
 1. Call `POST /api/bootstrap/initial-owner` on a fresh development database, using the private setup key and a fictional account.
 2. Copy the `organization.id` from the response. The browser receives the session cookie.
@@ -143,14 +143,6 @@ Use the API documentation at http://localhost:5000/docs.
 ```
 
 The example produces one critical finding with weight 25. List the findings with `GET /api/security/findings` and the same organization header.
-
-To view the dashboard after bootstrap, open it using the same hostname (`localhost`) as Swagger. Set the active organization ID in the browser's developer tools for the dashboard origin using local storage:
-
-```javascript
-localStorage.setItem("csi_active_organization_id", "REPLACE_WITH_ORGANIZATION_ID")
-```
-
-Refresh the dashboard. For an existing local database, use `POST /api/auth/login` instead of attempting to bootstrap again.
 
 ## API reference
 
@@ -209,7 +201,6 @@ These checks validate application behavior and fresh schema creation; backwards-
 ## Limitations and roadmap
 
 - Introduce explicit schema migrations.
-- Complete dashboard authentication and tenant selection.
 - Extract detection and persistence logic from route handlers.
 - Add a read-only Azure discovery integration.
 - Integrate advisory context into security findings where the resource or product can be reliably matched.

@@ -23,6 +23,7 @@ from app.models import (
     Organization,
     OrganizationMembership,
     OrganizationRole,
+    OrganizationStatus,
     Session,
     User,
     UserStatus,
@@ -175,5 +176,23 @@ def logout(
 
 
 @router.get("/auth/me")
-def get_me(current_user: Annotated[User, Depends(get_current_user)]) -> dict:
-    return {"user": {"id": current_user.id, "email": current_user.email}}
+def get_me(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    memberships = db.execute(
+        select(Organization, OrganizationMembership.role)
+        .join(OrganizationMembership, OrganizationMembership.organizationId == Organization.id)
+        .where(
+            OrganizationMembership.userId == current_user.id,
+            Organization.status == OrganizationStatus.ACTIVE,
+        )
+        .order_by(Organization.name, Organization.id)
+    )
+    return {
+        "user": {"id": current_user.id, "email": current_user.email},
+        "organizations": [
+            {"id": org.id, "name": org.name, "slug": org.slug, "role": role.value}
+            for org, role in memberships
+        ],
+    }

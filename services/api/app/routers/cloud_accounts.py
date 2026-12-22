@@ -29,6 +29,7 @@ def serialize_account(account: CloudAccount) -> dict:
         "environment": account.environment,
         "region": account.region,
         "isActive": account.isActive,
+        "createdAt": account.createdAt.isoformat(),
     }
 
 

@@ -110,9 +110,9 @@ export default function Home() {
     setError("");
 
     try {
-      await apiRequest<CloudAccount>("/cloud-accounts", {
+      await apiRequest<{ account: CloudAccount }>("/cloud-accounts", {
         method: "POST",
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, region: form.region.trim() || null }),
       });
 
       setForm({

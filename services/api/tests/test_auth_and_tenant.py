@@ -57,3 +57,34 @@ def test_bootstrap_auth_and_tenant_rbac_flow(client, db_session) -> None:
         },
     )
     assert forbidden_res.status_code == 403
+
+def test_session_lists_only_active_memberships_and_survives_relogin(client, db_session, monkeypatch):
+    from app.models import Organization, OrganizationStatus
+
+    monkeypatch.setattr(settings, "initial_owner_setup_key", "z" * 32)
+    credentials = {"email": "owner@example.org", "password": "ExamplePassword123!"}
+    assert client.get("/api/auth/me").status_code == 401
+    owner = client.post("/api/bootstrap/initial-owner", json={
+        **credentials, "setupKey": "z" * 32, "organizationName": "Acme",
+    }).json()
+    db_session.add_all([
+        Organization(id="other", name="Other", slug="other"),
+        Organization(id="second", name="West", slug="west"),
+    ])
+    db_session.flush()
+    db_session.add(OrganizationMembership(
+        id="member", organizationId="second", userId=owner["user"]["id"],
+        role=OrganizationRole.VIEWER,
+    ))
+    db_session.commit()
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.post("/api/auth/login", json=credentials).status_code == 200
+    orgs = client.get("/api/auth/me").json()["organizations"]
+    assert orgs == [
+        {**owner["organization"], "role": "OWNER"},
+        {"id": "second", "name": "West", "slug": "west", "role": "VIEWER"},
+    ]
+    db_session.get(Organization, "second").status = OrganizationStatus.SUSPENDED
+    db_session.commit()
+    assert client.get("/api/auth/me").json()["organizations"] == orgs[:1]
