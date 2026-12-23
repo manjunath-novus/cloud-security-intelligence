@@ -220,7 +220,7 @@ class CloudIdentity(Base):
         nullable=False,
     )
     isEnabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    mfaEnabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mfaEnabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     lastSignInAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

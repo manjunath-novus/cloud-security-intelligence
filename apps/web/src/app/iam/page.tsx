@@ -12,7 +12,7 @@ type Identity = {
   principalId: string;
   displayName: string;
   principalType: string;
-  mfaEnabled: boolean;
+  mfaEnabled: boolean | null;
   isEnabled: boolean;
   assignments: { roleName: string; scope: string; permissions: string[] }[];
 };
@@ -77,7 +77,9 @@ function AccountRisks({ account }: { account: Account }) {
   const hasData = identities.length > 0;
 
   function scan() {
-    const inputs = hasData ? identities : [{
+    const inputs = hasData ? identities.map(identity => ({
+      ...identity, assignments: undefined,
+    })) : [{
       principalId: "example-operator", displayName: "Demo operator",
       principalType: "USER", mfaEnabled: false, isEnabled: true,
       assignments: [{ roleName: "Owner", scope: "/subscriptions/demo", permissions: ["*"] }],
@@ -114,7 +116,7 @@ function AccountRisks({ account }: { account: Account }) {
         {identities.map(identity => <div key={identity.id} className="space-y-2 p-5 text-sm">
           <strong>{identity.displayName}</strong>
           <p className="text-xs text-muted-foreground">{identity.principalType} · {identity.isEnabled ? "Enabled" : "Disabled"}
-            {identity.principalType === "USER" && (identity.mfaEnabled ? " · MFA enabled" : " · MFA missing")}</p>
+            {identity.principalType === "USER" && (identity.mfaEnabled === null ? " · MFA unknown" : identity.mfaEnabled ? " · MFA enabled" : " · MFA missing")}</p>
           {identity.assignments.map((grant, index) => <p key={index} className="break-all font-mono text-xs">
             {grant.roleName} · {grant.scope} · {grant.permissions.join(", ") || "No actions listed"}
           </p>)}
