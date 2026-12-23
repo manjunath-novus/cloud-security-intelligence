@@ -95,6 +95,19 @@ The initialization command creates missing tables only for the development envir
 - Health endpoint: http://localhost:5000/health
 - Interactive API documentation: http://localhost:5000/docs
 
+#### Upgrading an existing IAM database
+
+Fresh installs can skip this step. Stop API writers before upgrading. Restore a backup to a separate database and rehearse the upgrade there first. For the legacy schema with `providerIdentityId`, `identityType`, role definitions and an existing `PrincipalType` enum, run the following once from the repository root in PowerShell.
+
+```powershell
+Get-Content -Raw services/api/migrations/001_legacy_iam.sql |
+    docker exec -i cloudsec-postgres psql -X -1 -v ON_ERROR_STOP=1 -U cloudsec -d cloudsec_migration_test -f -
+```
+
+The transaction stops on unsupported permission shapes, exclusions, conditions or inconsistent links. Inspect the source on failure. Preserve the original backup. Check row counts, role links, the IAM snapshot and a rescan on the restored database before repeating against the intended database. Older clients using renamed columns must remain stopped. Roll back by switching back to the original app and untouched database or restoring the backup into a separate database.
+
+Migrated identities start with unknown MFA and last sign-in. The score excludes missing evidence. Legacy grants keep provider links. New inline grants derive account ownership through their identity. For an earlier SQLAlchemy installation that already has `principalId` and non-nullable `mfaEnabled`, use only `ALTER TABLE "CloudIdentity" ALTER COLUMN "mfaEnabled" DROP NOT NULL` after backup and rehearsal.
+
 ### 3. Start the dashboard
 
 In a second terminal from the repository root:

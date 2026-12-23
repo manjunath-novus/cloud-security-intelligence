@@ -85,3 +85,14 @@ def test_iam_rescan_updates_identity_without_duplicate_grants(workspace, client)
     assert client.get(url).json()["identities"][0]["assignments"] == []
     client.headers["X-Organization-Id"] = "unrelated"
     assert client.get(url).status_code == 403
+
+
+def test_unknown_mfa_is_not_a_confirmed_failure(workspace, client):
+    url = "/api/iam/snapshot/" + workspace
+    body = {"cloudAccountId": workspace, "identities": [
+        {"principalId": "legacy", "displayName": "Legacy user", "mfaEnabled": None}
+    ]}
+    assert client.post("/api/iam/risk/scan", json=body).status_code == 200
+    snapshot = client.get(url).json()
+    assert snapshot["identities"][0]["mfaEnabled"] is None
+    assert snapshot["risks"] == []

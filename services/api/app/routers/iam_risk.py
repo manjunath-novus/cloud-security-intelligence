@@ -30,7 +30,7 @@ class IdentityScanInput(BaseModel):
     displayName: str = Field(min_length=1)
     principalType: PrincipalType = PrincipalType.USER
     isEnabled: bool = True
-    mfaEnabled: bool = True
+    mfaEnabled: bool | None = None
     lastSignInAt: datetime | None = None
     assignments: list[RoleAssignmentInput] = Field(default_factory=list)
 
@@ -57,7 +57,7 @@ def evaluate_identity_risks(identity: IdentityScanInput) -> list[dict[str, Any]]
         return risks
 
     # Rule 1: Human user without MFA
-    if identity.principalType == PrincipalType.USER and not identity.mfaEnabled:
+    if identity.principalType == PrincipalType.USER and identity.mfaEnabled is False:
         risks.append(
             {
                 "ruleId": "IAM-MFA-001",
@@ -225,10 +225,18 @@ def scan_iam_risks(
             identity_row.displayName = item.displayName
             identity_row.principalType = item.principalType
             identity_row.isEnabled = item.isEnabled
-            identity_row.mfaEnabled = item.mfaEnabled
+            if "mfaEnabled" in item.model_fields_set:
+                identity_row.mfaEnabled = item.mfaEnabled
+            else:
+                item.mfaEnabled = identity_row.mfaEnabled
             identity_row.lastSignInAt = item.lastSignInAt
             # Assignments describe the current state for each submitted principal.
             # Leave existing grants intact when a partial input omits assignments.
+            if replace_grants:
+                # A repeat scan must preserve grant IDs and legacy provider links.
+                existing = sorted((g.roleName, g.scope, g.permissions) for g in identity_row.role_assignments)
+                incoming = sorted((g.roleName, g.scope, g.permissions) for g in item.assignments)
+                replace_grants = existing != incoming
             if replace_grants:
                 db.execute(delete(CloudRoleAssignment).where(
                     CloudRoleAssignment.cloudIdentityId == identity_row.id
