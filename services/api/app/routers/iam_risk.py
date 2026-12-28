@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import secrets
 from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DbSession, selectinload
 from app.core.database import get_db
@@ -41,6 +41,8 @@ class IamRiskScanRequest(BaseModel):
 
 
 class CreateRemediationRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     cloudIdentityId: str
     ruleId: str = Field(min_length=1)
     proposedAction: str = Field(min_length=5, max_length=500)
@@ -183,7 +185,7 @@ def scan_iam_risks(
         select(CloudAccount).where(
             CloudAccount.id == payload.cloudAccountId,
             CloudAccount.organizationId == tenant.organization.id,
-        )
+        ).with_for_update()
     )
     if not account:
         raise HTTPException(
@@ -294,12 +296,27 @@ def create_remediation_request(
             CloudIdentity.id == payload.cloudIdentityId,
             CloudAccount.organizationId == tenant.organization.id,
         )
+        .with_for_update(of=CloudIdentity)
     )
     if not identity:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Cloud identity not found in the active organization.",
         )
+
+    # Serialize API requests per identity before checking for existing work.
+    active = db.scalar(
+        select(IamRemediationRequest.id).where(
+            IamRemediationRequest.organizationId == tenant.organization.id,
+            IamRemediationRequest.cloudIdentityId == identity.id,
+            IamRemediationRequest.ruleId == payload.ruleId,
+            IamRemediationRequest.status.in_([
+                RemediationStatus.PENDING_APPROVAL, RemediationStatus.APPROVED,
+            ]),
+        ).limit(1)
+    )
+    if active is not None:
+        raise HTTPException(409, "This identity already has an active request for this rule.")
 
     remediation = IamRemediationRequest(
         id=secrets.token_hex(16),
@@ -311,10 +328,8 @@ def create_remediation_request(
         requestedByUserId=tenant.user.id,
     )
     db.add(remediation)
-    db.commit()
-    db.refresh(remediation)
-
-    return {
+    db.flush()
+    result = {
         "remediation": {
             "id": remediation.id,
             "cloudIdentityId": remediation.cloudIdentityId,
@@ -323,6 +338,8 @@ def create_remediation_request(
             "status": remediation.status.value,
         }
     }
+    db.commit()
+    return result
 
 
 @router.patch("/remediations/{remediation_id}/review")
@@ -336,7 +353,7 @@ def review_remediation_request(
         select(IamRemediationRequest).where(
             IamRemediationRequest.id == remediation_id,
             IamRemediationRequest.organizationId == tenant.organization.id,
-        )
+        ).with_for_update()
     )
     if not remediation:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Remediation request not found.")
@@ -351,10 +368,8 @@ def review_remediation_request(
     )
     remediation.reviewedByUserId = tenant.user.id
     remediation.reviewNotes = payload.reviewNotes
-    db.commit()
-    db.refresh(remediation)
-
-    return {
+    db.flush()
+    result = {
         "remediation": {
             "id": remediation.id,
             "status": remediation.status.value,
@@ -362,6 +377,8 @@ def review_remediation_request(
             "reviewNotes": remediation.reviewNotes,
         }
     }
+    db.commit()
+    return result
 
 
 @router.post("/remediations/{remediation_id}/verify")
@@ -374,7 +391,7 @@ def verify_remediation_request(
         select(IamRemediationRequest).where(
             IamRemediationRequest.id == remediation_id,
             IamRemediationRequest.organizationId == tenant.organization.id,
-        )
+        ).with_for_update()
     )
     if not remediation:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Remediation request not found.")
@@ -386,13 +403,13 @@ def verify_remediation_request(
 
     remediation.status = RemediationStatus.VERIFIED
     remediation.verifiedAt = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(remediation)
-
-    return {
+    db.flush()
+    result = {
         "remediation": {
             "id": remediation.id,
             "status": remediation.status.value,
             "verifiedAt": remediation.verifiedAt.isoformat(),
         }
     }
+    db.commit()
+    return result
