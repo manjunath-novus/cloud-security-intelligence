@@ -53,6 +53,8 @@ Requests carry an HttpOnly session cookie and an active organization ID. The bac
 
 ## Detection rules
 
+Discovery writes require an active account. Both scan endpoints apply the Azure rules only to active Azure accounts. Inactive accounts and other providers remain available for historical review. An ineligible write returns HTTP 409 before inventory or findings change.
+
 | Rule | Trigger | Severity | Weight |
 |---|---|---|---:|
 | AZ-STORAGE-001 | Storage account allows public blob access | Critical | 25 |

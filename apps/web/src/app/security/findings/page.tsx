@@ -425,9 +425,18 @@ export default function SecurityFindingsPage() {
     }
   }
 
+  const selectedAccount = accounts.find(account => account.id === accountId);
+  const scanHint = !selectedAccount
+    ? "Select an active Azure account in the filters to run a scan."
+    : !selectedAccount.isActive
+      ? "This account is inactive. You can still review its findings."
+      : selectedAccount.provider !== "AZURE"
+        ? "This scanner supports Azure only. You can still review saved findings for this account."
+        : "";
+
   async function runScan() {
-    if (accountId === "all") {
-      setError("Select a cloud account before starting a security scan.");
+    if (scanHint) {
+      setError(scanHint);
       return;
     }
 
@@ -548,13 +557,9 @@ export default function SecurityFindingsPage() {
             </button>
             <button
               onClick={runScan}
-              disabled={scanning || loading || accountId === "all"}
+              disabled={scanning || loading || Boolean(scanHint)}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-              title={
-                accountId === "all"
-                  ? "Choose a cloud account in the filters to run a scan"
-                  : "Scan the selected cloud account"
-              }
+              title={scanHint || "Scan the selected Azure inventory"}
             >
               <Zap className="h-4 w-4" />
               {scanning ? "Scanning..." : "Run security scan"}
@@ -567,9 +572,8 @@ export default function SecurityFindingsPage() {
           <div className="min-w-0">
             <p className="text-sm font-medium">Detection engine status</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              Findings currently come from simulated Azure resource inventory
-              used for development and testing. Live cloud scanning is not
-              connected yet. No cloud resources are changed by running a scan.
+              {scanHint || "Ready to evaluate saved Azure inventory."} Scans use stored metadata
+              and never change cloud resources.
             </p>
           </div>
         </div>
@@ -815,7 +819,7 @@ export default function SecurityFindingsPage() {
                 <option value="all">All accounts</option>
                 {accounts.map((account) => (
                   <option key={account.id} value={account.id}>
-                    {account.name}
+                    {account.name}{!account.isActive && " (inactive)"}
                   </option>
                 ))}
               </SelectFilter>
