@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -27,7 +27,7 @@ import { apiRequest } from "@/lib/api";
 type Provider = "AZURE" | "AWS" | "GCP";
 type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFORMATIONAL";
 type FindingStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
-type DiscoverySource = "SIMULATED" | "LIVE";
+type DiscoverySource = "SIMULATED" | "LIVE" | "OTHER";
 
 type CloudAccount = {
   id: string;
@@ -114,7 +114,15 @@ type FindingHistory = {
   events: FindingEvent[];
 };
 
+type FindingSummary = {
+  bySeverity: Record<Severity, number>;
+  byStatus: Record<FindingStatus, number>;
+  bySource: Record<DiscoverySource, number>;
+  resourceTypes: string[];
+};
+
 type FindingsResponse = {
+  summary: FindingSummary;
   findings?: SecurityFinding[];
   items?: SecurityFinding[];
   pagination?: Partial<Pagination>;
@@ -200,10 +208,11 @@ function getDiscoverySource(finding: SecurityFinding): DiscoverySource {
     finding.cloudResource?.discoverySource ??
     finding.cloudIdentity?.discoverySource;
 
-  return source === "LIVE" ? "LIVE" : "SIMULATED";
+  return source === "LIVE" || source === "SIMULATED" ? source : "OTHER";
 }
 
 export default function SecurityFindingsPage() {
+  const [summary, setSummary] = useState<FindingSummary | null>(null);
   const [findings, setFindings] = useState<SecurityFinding[]>([]);
   const [accounts, setAccounts] = useState<CloudAccount[]>([]);
   const [pagination, setPagination] = useState<Pagination>({
@@ -268,6 +277,7 @@ export default function SecurityFindingsPage() {
       const nextFindings: SecurityFinding[] =
         data.findings ?? data.items ?? [];
       setFindings(nextFindings);
+      setSummary(data.summary);
       setPagination((current) => ({
         ...current,
         ...(data.pagination ?? {}),
@@ -359,38 +369,10 @@ export default function SecurityFindingsPage() {
     };
   }, [selectedFindingId, loadFindingHistory]);
 
-  const counts = useMemo(() => {
-    const result = {
-      CRITICAL: 0,
-      HIGH: 0,
-      MEDIUM: 0,
-      LOW: 0,
-      INFORMATIONAL: 0,
-      OPEN: 0,
-      ACKNOWLEDGED: 0,
-      RESOLVED: 0,
-      SIMULATED: 0,
-      LIVE: 0,
-    };
-    for (const finding of findings) {
-      result[finding.severity] += 1;
-      result[finding.status] += 1;
-      result[getDiscoverySource(finding)] += 1;
-    }
-    return result;
-  }, [findings]);
-
-  const resourceTypes = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          findings
-            .map((item) => item.cloudResource?.resourceType)
-            .filter((type): type is string => type !== undefined)
-        )
-      ).sort(),
-    [findings]
-  );
+  const resourceTypes = summary?.resourceTypes ?? [];
+  const typeOptions = resourceType !== "all" && !resourceTypes.includes(resourceType)
+    ? [resourceType, ...resourceTypes]
+    : resourceTypes;
 
   const activeFilters = [
     search.trim(),
@@ -615,25 +597,25 @@ export default function SecurityFindingsPage() {
         <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <SeverityCard
             label="Critical"
-            value={counts.CRITICAL}
+            value={summary?.bySeverity.CRITICAL ?? 0}
             severity="CRITICAL"
             description="Immediate attention"
           />
           <SeverityCard
             label="High"
-            value={counts.HIGH}
+            value={summary?.bySeverity.HIGH ?? 0}
             severity="HIGH"
             description="High-priority risk"
           />
           <SeverityCard
             label="Medium"
-            value={counts.MEDIUM}
+            value={summary?.bySeverity.MEDIUM ?? 0}
             severity="MEDIUM"
             description="Needs review"
           />
           <SeverityCard
             label="Low"
-            value={counts.LOW}
+            value={summary?.bySeverity.LOW ?? 0}
             severity="LOW"
             description="Lower-priority risk"
           />
@@ -659,7 +641,7 @@ export default function SecurityFindingsPage() {
               <div>
                 <p className="text-sm font-medium">Finding status</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Status distribution on this page
+                  Status across all matching findings
                 </p>
               </div>
               <CircleDot className="h-4 w-4 text-muted-foreground" />
@@ -667,17 +649,17 @@ export default function SecurityFindingsPage() {
             <div className="mt-5 grid grid-cols-3 gap-3">
               <StatusMetric
                 label="Open"
-                value={counts.OPEN}
+                value={summary?.byStatus.OPEN ?? 0}
                 className="text-rose-400"
               />
               <StatusMetric
                 label="Acknowledged"
-                value={counts.ACKNOWLEDGED}
+                value={summary?.byStatus.ACKNOWLEDGED ?? 0}
                 className="text-amber-400"
               />
               <StatusMetric
                 label="Resolved"
-                value={counts.RESOLVED}
+                value={summary?.byStatus.RESOLVED ?? 0}
                 className="text-emerald-400"
               />
             </div>
@@ -687,7 +669,7 @@ export default function SecurityFindingsPage() {
               <div>
                 <p className="text-sm font-medium">Finding provenance</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Origin of the displayed findings
+                  Inventory sources across all matching findings
                 </p>
               </div>
               <Database className="h-4 w-4 text-muted-foreground" />
@@ -695,20 +677,21 @@ export default function SecurityFindingsPage() {
             <div className="mt-5 flex items-center gap-5">
               <div>
                 <p className="text-2xl font-semibold tabular-nums">
-                  {counts.SIMULATED}
+                  {summary?.bySource.SIMULATED ?? 0}
                 </p>
                 <p className="mt-1 text-xs text-amber-400">Simulated</p>
               </div>
               <div className="h-9 w-px bg-border" />
               <div>
                 <p className="text-2xl font-semibold tabular-nums">
-                  {counts.LIVE}
+                  {summary?.bySource.LIVE ?? 0}
                 </p>
                 <p className="mt-1 text-xs text-emerald-400">Live</p>
               </div>
-              <p className="ml-auto max-w-[150px] text-right text-[11px] leading-5 text-muted-foreground">
-                Counts reflect the current result page, not all matching records.
-              </p>
+              <div>
+                <p className="text-2xl font-semibold tabular-nums">{summary?.bySource.OTHER ?? 0}</p>
+                <p className="mt-1 text-xs text-muted-foreground">Other</p>
+              </div>
             </div>
           </div>
         </section>
@@ -801,7 +784,7 @@ export default function SecurityFindingsPage() {
                 }}
               >
                 <option value="all">All resource types</option>
-                {resourceTypes.map((type) => (
+                {typeOptions.map((type) => (
                   <option key={type} value={type}>
                     {type.replaceAll("_", " ")}
                   </option>

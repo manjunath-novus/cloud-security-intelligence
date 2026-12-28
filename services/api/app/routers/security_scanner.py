@@ -291,7 +291,24 @@ def list_security_findings(
             SecurityFinding.title.ilike(pattern), SecurityFinding.ruleId.ilike(pattern),
             CloudResource.name.ilike(pattern), SecurityFinding.description.ilike(pattern),
         ))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    # Apply the same tenant and filter predicates to counts and paginated rows.
+    dimensions = (
+        SecurityFinding.severity, SecurityFinding.status,
+        CloudResource.discoverySource, CloudResource.resourceType,
+    )
+    groups = db.execute(stmt.with_only_columns(*dimensions, func.count()).group_by(*dimensions))
+    by_severity = {value.value: 0 for value in SecuritySeverity}
+    by_status = {value.value: 0 for value in FindingStatus}
+    by_source = {"SIMULATED": 0, "LIVE": 0, "OTHER": 0}
+    resource_types = set()
+    total = 0
+    for level, state, source, kind, size in groups:
+        total += size
+        by_severity[level.value] += size
+        by_status[state.value] += size
+        by_source[source if source in by_source else "OTHER"] += size
+        resource_types.add(kind)
+
     stmt = stmt.order_by(SecurityFinding.createdAt.desc(), SecurityFinding.id)
     # Existing API clients without pagination expect the full result.
     if limit is not None:
@@ -301,6 +318,10 @@ def list_security_findings(
     rows = db.execute(stmt).all()
     return {
         "count": total,
+        "summary": {
+            "bySeverity": by_severity, "byStatus": by_status,
+            "bySource": by_source, "resourceTypes": sorted(resource_types),
+        },
         "pagination": {
             "page": page, "limit": limit, "total": total,
             "totalPages": max(1, (total + limit - 1) // limit),
