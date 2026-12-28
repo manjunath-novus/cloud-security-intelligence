@@ -190,6 +190,9 @@ def discover_resources(
     if not account:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cloud account not found.")
 
+    if not account.isActive:
+        raise HTTPException(409, "Choose an active account for discovery.")
+
     now = datetime.now(timezone.utc)
     templates = _simulated_resources_for_account(account)
     upserted: list[CloudResource] = []

@@ -218,9 +218,11 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
     }
   }
 
+  const canDiscover = accounts.some(a => a.id === selectedAccount && a.isActive);
+
   async function discoverResources() {
-    if (selectedAccount === "all") {
-      setError("Select a cloud account before starting discovery.");
+    if (!canDiscover) {
+      setError("Select an active cloud account before starting discovery.");
       return;
     }
 
@@ -316,7 +318,7 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
 
             <button
               onClick={discoverResources}
-              disabled={discovering || selectedAccount === "all"}
+              disabled={discovering || !canDiscover}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Zap className="h-4 w-4" />
@@ -331,9 +333,8 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
           <div>
             <p className="text-sm font-medium">Discovery status</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              Azure discovery currently uses simulated resources for
-              development and testing. Live cloud discovery has not yet
-              been connected.
+              Discovery uses simulated inventory. Select an active cloud account
+              to sync its demo resources. Inactive accounts remain available for review.
             </p>
           </div>
         </div>

@@ -107,24 +107,30 @@ def evaluate_azure_cspm_rules(resource: ResourceScanInput) -> list[dict[str, Any
     return findings
 
 
+def _scan_account(db: DbSession, account_id: str, organization_id: str) -> CloudAccount:
+    account = db.scalar(select(CloudAccount).where(
+        CloudAccount.id == account_id, CloudAccount.organizationId == organization_id
+    ))
+    if not account:
+        raise HTTPException(404, "Cloud account not found.")
+    if not account.isActive or account.provider != "AZURE":
+        raise HTTPException(409, "Choose an active Azure account to run the Azure rules.")
+    return account
+
+
 @router.post("/scan/evaluate")
 def evaluate_cloud_posture(
     payload: EvaluateScanRequest,
     tenant: Annotated[TenantContext, Depends(require_organization_admin)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    account = db.scalar(
-        select(CloudAccount).where(
-            CloudAccount.id == payload.cloudAccountId,
-            CloudAccount.organizationId == tenant.organization.id,
-        )
-    )
-    if not account:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Cloud account not found in the active organization.",
-        )
+    account = _scan_account(db, payload.cloudAccountId, tenant.organization.id)
+    return _evaluate(payload, account, tenant, db)
 
+
+def _evaluate(
+    payload: EvaluateScanRequest, account: CloudAccount, tenant: TenantContext, db: DbSession
+) -> dict[str, Any]:
     detected_findings: list[dict[str, Any]] = []
     raw_risk_score = 0
 
@@ -230,13 +236,7 @@ def scan_inventory(
     tenant: Annotated[TenantContext, Depends(require_organization_admin)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    account = db.scalar(select(CloudAccount).where(
-        CloudAccount.id == account_id, CloudAccount.organizationId == tenant.organization.id
-    ))
-    if not account:
-        raise HTTPException(404, "Cloud account not found.")
-    if not account.isActive or account.provider != "AZURE":
-        raise HTTPException(409, "Choose an active Azure account to run the Azure rules.")
+    account = _scan_account(db, account_id, tenant.organization.id)
     resources = db.scalars(select(CloudResource).where(
         CloudResource.cloudAccountId == account_id
     ).order_by(CloudResource.id)).all()
@@ -249,7 +249,7 @@ def scan_inventory(
         )
         for r in resources
     ])
-    return evaluate_cloud_posture(payload, tenant, db)
+    return _evaluate(payload, account, tenant, db)
 
 
 @router.get("/findings")
