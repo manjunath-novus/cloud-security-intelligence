@@ -86,3 +86,25 @@ def client(session_factory):
             yield test_client
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture
+def workspace(client, monkeypatch):
+    """An authenticated owner and the ID of an active Azure account."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "initial_owner_setup_key", "z" * 32)
+    boot = client.post("/api/bootstrap/initial-owner", json={
+        "setupKey": "z" * 32, "organizationName": "Demo workspace",
+        "email": "test@example.org", "password": "ExamplePassword123!",
+    })
+    assert boot.status_code == 201
+    org = client.get("/api/auth/me").json()["organizations"][0]
+    client.headers["X-Organization-Id"] = org["id"]
+    response = client.post("/api/cloud-accounts", json={
+        "name": "Azure Demo", "accountId": "demo", "provider": "AZURE", "region": None,
+    })
+    assert response.status_code == 201
+    account = response.json()["account"]
+    assert account["createdAt"]
+    return account["id"]
