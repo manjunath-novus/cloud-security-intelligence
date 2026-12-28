@@ -204,6 +204,8 @@ Organization-scoped endpoints require `X-Organization-Id` and a valid session; w
 
 When submitting an IAM scan, supply the current state of each included principal. An explicit `assignments` list replaces that principal’s existing grants. An empty list clears them. Omitting the field preserves their current grants. Principals absent from a scan remain in the account snapshot.
 
+The IAM API accepts one pending or approved request per workspace, identity and rule. Duplicate requests and competing decisions return HTTP 409. Rejection or verification allows a future request. PostgreSQL row locks coordinate competing API writes.
+
 ## Testing
 
 Run from the repository root:
