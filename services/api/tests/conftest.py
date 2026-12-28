@@ -108,3 +108,26 @@ def workspace(client, monkeypatch):
     account = response.json()["account"]
     assert account["createdAt"]
     return account["id"]
+
+
+@pytest.fixture
+def race_requests(test_engine):
+    """Start two HTTP operations on independent sessions against PostgreSQL."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    if test_engine.dialect.name != "postgresql":
+        pytest.skip("Concurrent requests require PostgreSQL row locks")
+
+    def race(first, second):
+        gate = Barrier(2, timeout=10)
+
+        def run(operation):
+            gate.wait()
+            return operation()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(run, operation) for operation in (first, second)]
+            return [future.result(timeout=30) for future in futures]
+
+    return race
