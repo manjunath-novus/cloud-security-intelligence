@@ -185,7 +185,7 @@ def discover_resources(
         select(CloudAccount).where(
             CloudAccount.id == account_id,
             CloudAccount.organizationId == org_id,
-        )
+        ).with_for_update()
     )
     if not account:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cloud account not found.")

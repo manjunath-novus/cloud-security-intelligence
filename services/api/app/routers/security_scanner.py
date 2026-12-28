@@ -108,9 +108,10 @@ def evaluate_azure_cspm_rules(resource: ResourceScanInput) -> list[dict[str, Any
 
 
 def _scan_account(db: DbSession, account_id: str, organization_id: str) -> CloudAccount:
+    # Discovery and both scan entry points serialize writes per account on PostgreSQL.
     account = db.scalar(select(CloudAccount).where(
         CloudAccount.id == account_id, CloudAccount.organizationId == organization_id
-    ))
+    ).with_for_update())
     if not account:
         raise HTTPException(404, "Cloud account not found.")
     if not account.isActive or account.provider != "AZURE":
@@ -131,6 +132,9 @@ def evaluate_cloud_posture(
 def _evaluate(
     payload: EvaluateScanRequest, account: CloudAccount, tenant: TenantContext, db: DbSession
 ) -> dict[str, Any]:
+    if len({r.providerResourceId for r in payload.resources}) != len(payload.resources):
+        raise HTTPException(422, "Each provider resource ID may appear only once per scan.")
+
     detected_findings: list[dict[str, Any]] = []
     raw_risk_score = 0
 
@@ -168,7 +172,7 @@ def _evaluate(
                 select(SecurityFinding).where(
                     SecurityFinding.cloudResourceId == resource_row.id,
                     SecurityFinding.ruleId == rule_hit["ruleId"],
-                )
+                ).with_for_update()
             )
             if not existing_finding:
                 existing_finding = SecurityFinding(
@@ -329,7 +333,9 @@ class FindingTransitionRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
-def _get_tenant_finding(db: DbSession, finding_id: str, organization_id: str) -> SecurityFinding:
+def _get_tenant_finding(
+    db: DbSession, finding_id: str, organization_id: str, *, lock: bool = False
+) -> SecurityFinding:
     stmt = (
         select(SecurityFinding)
         .join(CloudResource, SecurityFinding.cloudResourceId == CloudResource.id)
@@ -339,6 +345,8 @@ def _get_tenant_finding(db: DbSession, finding_id: str, organization_id: str) ->
             CloudAccount.organizationId == organization_id,
         )
     )
+    if lock:
+        stmt = stmt.with_for_update(of=SecurityFinding)
     finding = db.scalar(stmt)
     if not finding:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Security finding not found.")
@@ -352,7 +360,7 @@ def acknowledge_finding(
     tenant: Annotated[TenantContext, Depends(require_organization_admin)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    finding = _get_tenant_finding(db, finding_id, tenant.organization.id)
+    finding = _get_tenant_finding(db, finding_id, tenant.organization.id, lock=True)
     if finding.status != FindingStatus.OPEN:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -373,16 +381,16 @@ def acknowledge_finding(
         note=payload.note,
     )
     db.add(event)
-    db.commit()
-    db.refresh(finding)
-
-    return {
+    db.flush()
+    result = {
         "finding": {
             "id": finding.id,
             "ruleId": finding.ruleId,
             "status": finding.status.value,
         }
     }
+    db.commit()
+    return result
 
 
 @router.patch("/findings/{finding_id}/resolve")
@@ -392,7 +400,7 @@ def resolve_finding(
     tenant: Annotated[TenantContext, Depends(require_organization_admin)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    finding = _get_tenant_finding(db, finding_id, tenant.organization.id)
+    finding = _get_tenant_finding(db, finding_id, tenant.organization.id, lock=True)
     if finding.status == FindingStatus.RESOLVED:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -414,10 +422,8 @@ def resolve_finding(
         note=payload.note,
     )
     db.add(event)
-    db.commit()
-    db.refresh(finding)
-
-    return {
+    db.flush()
+    result = {
         "finding": {
             "id": finding.id,
             "ruleId": finding.ruleId,
@@ -425,6 +431,8 @@ def resolve_finding(
             "resolvedAt": finding.resolvedAt.isoformat(),
         }
     }
+    db.commit()
+    return result
 
 
 @router.get("/findings/{finding_id}/events")
