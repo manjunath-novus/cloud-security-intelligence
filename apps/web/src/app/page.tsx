@@ -15,6 +15,7 @@ import {
   Power,
 } from "lucide-react";
 
+import { useCanManageAccounts } from "@/components/providers/session";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,6 +54,8 @@ function formatApiError(err: unknown, fallback: string): string {
 }
 
 export default function Home() {
+  const canManage = useCanManageAccounts();
+  const [changing, setChanging] = useState(false);
   const [accounts, setAccounts] = useState<CloudAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -131,22 +134,22 @@ export default function Home() {
     }
   }
 
-  async function deactivateAccount(id: string) {
-    if (!window.confirm("Deactivate this account in the application?")) {
-      return;
-    }
-
+  async function changeState(account: CloudAccount) {
+    const action = account.isActive ? "deactivate" : "reactivate";
+    if (!window.confirm(`Do you want to ${action} "${account.name}"? Stored data will be kept.`)) return;
+    setChanging(true);
+    setError("");
     try {
-      setError("");
-
-      await apiRequest<unknown>(`/cloud-accounts/${id}/deactivate`, {
-        method: "PATCH",
-      });
-
+      const result = await apiRequest<{ account: CloudAccount }>(
+        `/cloud-accounts/${encodeURIComponent(account.id)}/${action}`, { method: "PATCH" }
+      );
+      setAccounts(rows => rows.map(row => row.id === account.id ? result.account : row));
       setSelectedAccount(null);
-      await loadAccounts();
     } catch (err) {
-      setError(formatApiError(err, "Deactivation failed."));
+      if (err instanceof ApiError && err.status === 409) await loadAccounts();
+      setError(formatApiError(err, "Could not update the cloud account."));
+    } finally {
+      setChanging(false);
     }
   }
 
@@ -190,7 +193,7 @@ export default function Home() {
           <Button
             variant="outline"
             onClick={refreshAccounts}
-            disabled={refreshing}
+            disabled={refreshing || changing || submitting}
             className="w-fit gap-2"
           >
             <RefreshCw
@@ -287,7 +290,7 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Registration form */}
+        {canManage ? (
         <section className="overflow-hidden rounded-xl border border-border bg-card">
           <div className="flex items-center gap-3 border-b border-border px-5 py-5 sm:px-6">
             <div className="rounded-lg bg-primary/10 p-2.5 text-primary">
@@ -413,7 +416,7 @@ export default function Home() {
 
               <Button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || changing || refreshing}
                 className="gap-2"
               >
                 {submitting ? (
@@ -426,6 +429,10 @@ export default function Home() {
             </div>
           </form>
         </section>
+
+        ) : (
+          <p className="text-sm text-muted-foreground">Only owners and administrators can change cloud accounts.</p>
+        )}
 
         {/* Registered accounts */}
         <section className="overflow-hidden rounded-xl border border-border bg-card">
@@ -454,7 +461,8 @@ export default function Home() {
               </div>
               <h4 className="font-medium">No accounts registered</h4>
               <p className="mt-2 max-w-sm text-sm text-muted-foreground">
-                Register your first cloud account using the form above.
+                {canManage ? "Register your first cloud account using the form above."
+                  : "Ask an administrator to register a cloud account."}
               </p>
             </div>
           ) : (
@@ -506,15 +514,16 @@ export default function Home() {
                       Details
                     </Button>
 
-                    {account.isActive && (
+                    {canManage && (
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => deactivateAccount(account.id)}
-                        className="gap-2 text-danger hover:bg-danger/10 hover:text-danger"
+                        disabled={changing || refreshing || submitting}
+                        onClick={() => changeState(account)}
+                        className={account.isActive ? "gap-2 text-danger hover:bg-danger/10 hover:text-danger" : "gap-2 text-primary"}
                       >
                         <Power size={14} />
-                        Deactivate
+                        {account.isActive ? "Deactivate" : "Reactivate"}
                       </Button>
                     )}
                   </div>

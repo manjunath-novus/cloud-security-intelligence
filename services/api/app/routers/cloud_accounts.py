@@ -95,24 +95,35 @@ def deactivate_cloud_account(
     tenant: Annotated[TenantContext, Depends(require_organization_admin)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict:
+    return _set_active(db, tenant, account_id, active=False)
+
+
+@router.patch("/{account_id}/reactivate")
+def reactivate_cloud_account(
+    account_id: str,
+    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    return _set_active(db, tenant, account_id, active=True)
+
+
+def _set_active(db: DbSession, tenant: TenantContext, account_id: str, *, active: bool) -> dict:
+    # Use the same per-account lock as discovery and scans.
     account = db.scalar(
         select(CloudAccount).where(
             CloudAccount.id == account_id,
             CloudAccount.organizationId == tenant.organization.id,
-        )
+        ).with_for_update()
     )
     if not account:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cloud account not found.")
-    if not account.isActive:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Cloud account is already inactive.",
-        )
+    if account.isActive == active:
+        state = "active" if active else "inactive"
+        raise HTTPException(status_code=409, detail=f"Cloud account is already {state}.")
 
-    account.isActive = False
+    account.isActive = active
+    db.flush()
+    snapshot = serialize_account(account)
     db.commit()
-    db.refresh(account)
-    return {
-        "message": "Cloud account deactivated successfully.",
-        "account": serialize_account(account),
-    }
+    action = "reactivated" if active else "deactivated"
+    return {"message": f"Cloud account {action} successfully.", "account": snapshot}
