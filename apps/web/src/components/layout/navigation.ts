@@ -6,6 +6,7 @@ import {
   ShieldAlert,
   Users,
   Network,
+  History,
   FileCheck,
   ScrollText,
   Settings,
@@ -63,6 +64,11 @@ export const navigationGroups: NavigationGroup[] = [
         title: "IAM Intelligence",
         href: "/iam",
         icon: Users,
+      },
+      {
+        title: "Finding Activity",
+        href: "/activity",
+        icon: History,
       },
       {
         title: "Attack Paths",

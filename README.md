@@ -196,6 +196,7 @@ Organization-scoped endpoints require `X-Organization-Id` and a valid session; w
 | PATCH | /api/security/findings/{id}/resolve |
 | GET | /api/security/findings/{id}/events |
 | GET | /api/security/summary |
+| GET | /api/security/activity (filter by `eventType` or `search`, pass `nextCursor` as `before` for older events) |
 | POST | /api/iam/risk/scan |
 | GET | /api/iam/snapshot/{account_id} |
 | POST | /api/iam/remediations |
