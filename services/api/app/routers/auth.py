@@ -5,9 +5,9 @@ import re
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from app.core.config import settings
@@ -196,3 +196,75 @@ def get_me(
             for org, role in memberships
         ],
     }
+
+
+def _active_sessions(user_id: str, now: datetime):
+    return (
+        Session.userId == user_id,
+        Session.revokedAt.is_(None),
+        Session.expiresAt > now,
+    )
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+@router.get("/auth/sessions")
+def list_sessions(
+    request: Request,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    current = hash_session_token(request.cookies[settings.session_cookie_name])
+    rows = db.scalars(
+        select(Session)
+        .where(*_active_sessions(current_user.id, datetime.now(timezone.utc)))
+        .order_by(Session.createdAt.desc(), Session.id.desc())
+    )
+    return {"sessions": [
+        {
+            "id": row.id,
+            "current": row.tokenHash == current,
+            "userAgent": (row.userAgent or "")[:250],
+            "createdAt": _utc(row.createdAt),
+            "expiresAt": _utc(row.expiresAt),
+        }
+        for row in rows
+    ]}
+
+
+def _revoke_other_sessions(
+    request: Request, db: DbSession, user_id: str, session_id: str | None = None
+) -> dict:
+    current = hash_session_token(request.cookies[settings.session_cookie_name])
+    now = datetime.now(timezone.utc)
+    stmt = update(Session).where(*_active_sessions(user_id, now), Session.tokenHash != current)
+    if session_id is not None:
+        stmt = stmt.where(Session.id == session_id)
+    result = db.execute(stmt.values(revokedAt=now).execution_options(synchronize_session=False))
+    if session_id is not None and not result.rowcount:
+        raise HTTPException(404, "No matching active session on another device.")
+    db.commit()
+    return {"revoked": result.rowcount}
+
+
+@router.delete("/auth/sessions/{session_id}")
+def revoke_session(
+    session_id: str,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    return _revoke_other_sessions(request, db, current_user.id, session_id)
+
+
+@router.post("/auth/sessions/revoke-others")
+def revoke_others(
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[DbSession, Depends(get_db)],
+) -> dict:
+    return _revoke_other_sessions(request, db, current_user.id)
