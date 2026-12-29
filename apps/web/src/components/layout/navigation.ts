@@ -33,7 +33,6 @@ export const navigationGroups: NavigationGroup[] = [
         title: "Dashboard",
         href: "/dashboard",
         icon: LayoutDashboard,
-        disabled: true,
       },
     ],
   },

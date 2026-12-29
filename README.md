@@ -11,6 +11,7 @@ A multi-tenant cloud security engineering project built with FastAPI, PostgreSQL
 
 | Area | Current implementation |
 |---|---|
+| Dashboard | Workspace totals, pending IAM approvals and the five highest-priority unresolved findings at `/dashboard` |
 | Identity and access | Initial owner bootstrap, hashed session tokens, HttpOnly cookies and organization-scoped roles |
 | Cloud accounts | Register, list and deactivate Azure, AWS and GCP account records |
 | Resource inventory | Simulated discovery with resource upserts and tenant-scoped queries |
