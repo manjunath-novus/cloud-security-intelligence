@@ -185,6 +185,9 @@ Organization-scoped endpoints require `X-Organization-Id` and a valid session; w
 | POST | /api/auth/login |
 | GET | /api/auth/me |
 | POST | /api/auth/logout |
+| GET | /api/auth/sessions |
+| DELETE | /api/auth/sessions/{session_id} |
+| POST | /api/auth/sessions/revoke-others |
 | GET/POST | /api/cloud-accounts |
 | PATCH | /api/cloud-accounts/{id}/deactivate |
 | GET | /api/resources |

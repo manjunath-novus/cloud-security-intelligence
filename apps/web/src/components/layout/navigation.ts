@@ -96,7 +96,6 @@ export const navigationGroups: NavigationGroup[] = [
         title: "Settings",
         href: "/settings",
         icon: Settings,
-        disabled: true,
       },
     ],
   },
