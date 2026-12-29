@@ -208,6 +208,12 @@ When submitting an IAM scan, supply the current state of each included principal
 
 The IAM API accepts one pending or approved request per workspace, identity and rule. Duplicate requests and competing decisions return HTTP 409. Rejection or verification allows a future request. PostgreSQL row locks coordinate competing API writes.
 
+## Operational checks
+
+Use `GET /health` on port 5000 for process liveness. Use `GET /ready` to check database connectivity. This runs `SELECT 1` and returns 503 on a database error. It does not validate the schema or cloud integrations.
+
+The API generates an `X-Request-ID` per request. For a server error, match the dashboard's reference to `request_id` in the API's `http_request` log. Each record includes the HTTP method, route template, response status and elapsed milliseconds. This log omits raw URLs, headers, bodies and exception text. Uvicorn access logs are separate. Use `--no-access-log` to suppress its raw request lines when running locally.
+
 ## Testing
 
 Run from the repository root:
