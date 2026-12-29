@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.core.operations import RequestDiagnostics, internal_error, router as operations_router
 from app.core.config import settings
 from app.routers import activity, auth, cloud_accounts, iam_risk, resources, security_scanner
 
@@ -16,8 +17,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 
+app.add_middleware(RequestDiagnostics)
+app.add_exception_handler(Exception, internal_error)
+app.include_router(operations_router)
 app.include_router(auth.router)
 app.include_router(cloud_accounts.router)
 app.include_router(security_scanner.router)

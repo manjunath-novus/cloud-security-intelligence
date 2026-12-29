@@ -151,8 +151,11 @@ export async function apiRequest<T>(
       if (typeof window !== "undefined") window.dispatchEvent(new Event("csi:expired"));
     }
 
+    const id = response.headers.get("X-Request-ID");
+    const reference = response.status >= 500 && id && /^[a-f0-9]{32}$/.test(id)
+      ? ` (request ${id})` : "";
     throw new ApiError(
-      extractErrorMessage(data, response.status),
+      extractErrorMessage(data, response.status) + reference,
       response.status,
       data?.detail ?? data
     );
