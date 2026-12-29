@@ -11,6 +11,7 @@ A multi-tenant cloud security engineering project built with FastAPI, PostgreSQL
 
 | Area | Current implementation |
 |---|---|
+| Dashboard | Workspace totals, pending IAM approvals and the five highest-priority unresolved findings at `/dashboard` |
 | Identity and access | Initial owner bootstrap, hashed session tokens, HttpOnly cookies and organization-scoped roles |
 | Cloud accounts | Register, list, deactivate and reactivate Azure, AWS and GCP account records |
 | Resource inventory | Simulated discovery with resource upserts and tenant-scoped queries |
@@ -185,6 +186,9 @@ Organization-scoped endpoints require `X-Organization-Id` and a valid session; w
 | POST | /api/auth/login |
 | GET | /api/auth/me |
 | POST | /api/auth/logout |
+| GET | /api/auth/sessions |
+| DELETE | /api/auth/sessions/{session_id} |
+| POST | /api/auth/sessions/revoke-others |
 | GET/POST | /api/cloud-accounts |
 | PATCH | /api/cloud-accounts/{id}/deactivate |
 | PATCH | /api/cloud-accounts/{id}/reactivate |
@@ -197,6 +201,7 @@ Organization-scoped endpoints require `X-Organization-Id` and a valid session; w
 | PATCH | /api/security/findings/{id}/resolve |
 | GET | /api/security/findings/{id}/events |
 | GET | /api/security/summary |
+| GET | /api/security/activity (filter by `eventType` or `search`, pass `nextCursor` as `before` for older events) |
 | POST | /api/iam/risk/scan |
 | GET | /api/iam/snapshot/{account_id} |
 | POST | /api/iam/remediations |
