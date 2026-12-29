@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.operations import RequestDiagnostics, internal_error, router as operations_router
 from app.core.config import settings
-from app.routers import auth, cloud_accounts, iam_risk, resources, security_scanner
+from app.routers import activity, auth, cloud_accounts, iam_risk, resources, security_scanner
 
 app = FastAPI(
     title=settings.app_name,
@@ -26,6 +26,7 @@ app.include_router(operations_router)
 app.include_router(auth.router)
 app.include_router(cloud_accounts.router)
 app.include_router(security_scanner.router)
+app.include_router(activity.router)
 app.include_router(iam_risk.router)
 app.include_router(resources.router)
 

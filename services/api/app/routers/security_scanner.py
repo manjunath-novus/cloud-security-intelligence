@@ -3,7 +3,7 @@ import secrets
 from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 from app.core.database import get_db
 from app.core.security import TenantContext, require_organization, require_organization_admin
@@ -11,6 +11,8 @@ from app.models import (
     CloudAccount,
     CloudResource,
     FindingStatus,
+    IamRemediationRequest,
+    RemediationStatus,
     SecurityFinding,
     SecurityFindingEvent,
     SecuritySeverity,
@@ -493,25 +495,58 @@ def get_posture_summary(
     tenant: Annotated[TenantContext, Depends(require_organization)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    stmt = (
-        select(SecurityFinding)
+    org = tenant.organization.id
+    account_scope = CloudAccount.organizationId == org
+    findings = (
+        select(SecurityFinding.status, SecurityFinding.severity)
+        .select_from(SecurityFinding)
         .join(CloudResource, SecurityFinding.cloudResourceId == CloudResource.id)
         .join(CloudAccount, CloudResource.cloudAccountId == CloudAccount.id)
-        .where(CloudAccount.organizationId == tenant.organization.id)
+        .where(account_scope)
     )
-    findings = db.scalars(stmt).all()
+    by_status = {s.value: 0 for s in FindingStatus}
+    by_severity = {s.value: 0 for s in SecuritySeverity}
+    groups = findings.add_columns(func.count()).group_by(SecurityFinding.status, SecurityFinding.severity)
+    for state, level, count in db.execute(groups):
+        by_status[state.value] += count
+        if state != FindingStatus.RESOLVED:
+            by_severity[level.value] += count
 
-    by_status = {"OPEN": 0, "ACKNOWLEDGED": 0, "RESOLVED": 0}
-    by_severity = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFORMATIONAL": 0}
-
-    for f in findings:
-        by_status[f.status.value] += 1
-        if f.status != FindingStatus.RESOLVED:
-            by_severity[f.severity.value] += 1
-
+    accounts, active = db.execute(
+        select(func.count(CloudAccount.id), func.count().filter(CloudAccount.isActive.is_(True)))
+        .where(account_scope)
+    ).one()
+    resources = db.scalar(
+        select(func.count(CloudResource.id)).join(CloudAccount).where(account_scope)
+    )
+    pending = db.scalar(
+        select(func.count(IamRemediationRequest.id)).where(
+            IamRemediationRequest.organizationId == org,
+            IamRemediationRequest.status == RemediationStatus.PENDING_APPROVAL,
+        )
+    )
+    priorities = db.execute(
+        findings.add_columns(
+            SecurityFinding.id, SecurityFinding.title, CloudResource.name, CloudAccount.name
+        )
+        .where(SecurityFinding.status != FindingStatus.RESOLVED)
+        .order_by(
+            case(SEVERITY_WEIGHTS, value=SecurityFinding.severity, else_=0).desc(),
+            SecurityFinding.firstDetectedAt, SecurityFinding.id,
+        )
+        .limit(5)
+    )
     return {
-        "organizationId": tenant.organization.id,
-        "totalFindings": len(findings),
+        "organizationId": org,
+        "totalFindings": sum(by_status.values()),
         "byStatus": by_status,
         "openBySeverity": by_severity,
+        "accounts": {"total": accounts, "active": active},
+        "resourceCount": resources,
+        "pendingApprovals": pending,
+        "priorities": [
+            {"id": fid, "title": title, "severity": level.value, "status": state.value,
+             "resource": resource, "account": account}
+            for state, level, fid, title, resource, account in priorities
+        ],
     }
