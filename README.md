@@ -13,7 +13,7 @@ A multi-tenant cloud security engineering project built with FastAPI, PostgreSQL
 |---|---|
 | Dashboard | Workspace totals, pending IAM approvals and the five highest-priority unresolved findings at `/dashboard` |
 | Identity and access | Initial owner bootstrap, hashed session tokens, HttpOnly cookies and organization-scoped roles |
-| Cloud accounts | Register, list and deactivate Azure, AWS and GCP account records |
+| Cloud accounts | Register, list, deactivate and reactivate Azure, AWS and GCP account records |
 | Resource inventory | Simulated discovery with resource upserts and tenant-scoped queries |
 | CSPM | Four Azure configuration checks, weighted risk scoring and persisted findings |
 | IAM | Missing MFA, stale service principals, broad privileged roles and wildcard permission checks |
@@ -191,6 +191,7 @@ Organization-scoped endpoints require `X-Organization-Id` and a valid session; w
 | POST | /api/auth/sessions/revoke-others |
 | GET/POST | /api/cloud-accounts |
 | PATCH | /api/cloud-accounts/{id}/deactivate |
+| PATCH | /api/cloud-accounts/{id}/reactivate |
 | GET | /api/resources |
 | POST | /api/resources/discover/{account_id} |
 | POST | /api/security/scan/evaluate |

@@ -12,6 +12,12 @@ import {
 type Session = Awaited<ReturnType<typeof getCurrentUser>>;
 const Workspace = createContext<Session | null>(null);
 
+export function useCanManageAccounts() {
+  const session = useContext(Workspace);
+  const role = session?.organizations.find(org => org.id === getActiveOrganizationId())?.role;
+  return role === "OWNER" || role === "ADMIN";
+}
+
 function message(err: unknown) {
   return err instanceof ApiError ? err.message : "Cannot reach the API. Check the server and try again.";
 }
