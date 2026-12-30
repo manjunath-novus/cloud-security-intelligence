@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import RateLimiter, get_rate_limiter, peer_address
 from app.core.security import (
     create_user_session,
     get_current_user,
@@ -69,9 +70,12 @@ def _set_session_cookie(response: Response, token: str, expires_at: datetime) ->
 def bootstrap_initial_owner(
     payload: BootstrapRequest,
     response: Response,
+    request: Request,
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     db: Annotated[DbSession, Depends(get_db)],
     user_agent: Annotated[str | None, Header(alias="User-Agent")] = None,
 ) -> dict:
+    limiter.bootstrap(peer_address(request))
     expected_key = settings.initial_owner_setup_key
     if not expected_key or len(expected_key) < 32:
         raise HTTPException(
@@ -149,9 +153,12 @@ def register_disabled() -> dict[str, str]:
 def login(
     payload: LoginRequest,
     response: Response,
+    request: Request,
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     db: Annotated[DbSession, Depends(get_db)],
     user_agent: Annotated[str | None, Header(alias="User-Agent")] = None,
 ) -> dict:
+    limiter.login(payload.email, peer_address(request))
     user = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
     active = user is not None and user.status == UserStatus.ACTIVE
     verified = verify_password(payload.password, user.passwordHash if active else DUMMY_PASSWORD_HASH)

@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session
 from app.core.security import (
     TenantContext,
     require_organization,
-    require_organization_admin,
 )
 from app.core.database import get_db
+from app.core.rate_limit import require_scan_budget
 from app.models import CloudAccount, CloudResource
 
 router = APIRouter(prefix="/api/resources", tags=["resources"])
@@ -177,7 +177,7 @@ def get_resource(
 @router.post("/discover/{account_id}")
 def discover_resources(
     account_id: str,
-    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    tenant: Annotated[TenantContext, Depends(require_scan_budget)],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
     org_id = tenant.organization.id

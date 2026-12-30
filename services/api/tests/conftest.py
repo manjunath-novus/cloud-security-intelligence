@@ -11,6 +11,19 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.core.database import Base, get_db
 from app.main import app
+from app.core.rate_limit import RateLimiter, get_rate_limiter
+
+
+@pytest.fixture(autouse=True)
+def isolate_rate_limits(monkeypatch):
+    # API contract tests remain deterministic. Redis-specific tests replace this
+    # client with a real isolated Redis instance or an outage simulator.
+    class Allow:
+        def eval(self, *args):
+            return 0
+
+    monkeypatch.setitem(app.dependency_overrides, get_rate_limiter,
+                        lambda: RateLimiter(Allow(), "contract-tests", 60))
 
 
 @pytest.fixture(scope="session")

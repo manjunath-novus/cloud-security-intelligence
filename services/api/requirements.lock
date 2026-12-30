@@ -76,6 +76,8 @@ python-multipart==0.0.37
     # via -r services/api/requirements.txt
 pyyaml==6.0.5
     # via uvicorn
+redis==8.2.1
+    # via -r services/api/requirements.txt
 sqlalchemy==2.1.10
     # via -r services/api/requirements.txt
 starlette==1.11.0

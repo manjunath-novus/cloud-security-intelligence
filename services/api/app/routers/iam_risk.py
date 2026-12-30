@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DbSession, selectinload
 from app.core.database import get_db
+from app.core.rate_limit import require_scan_budget
 from app.core.security import TenantContext, require_organization, require_organization_admin
 from app.models import (
     CloudAccount,
@@ -22,7 +23,7 @@ router = APIRouter(prefix="/api/iam", tags=["IAM Risk & Remediation"])
 class RoleAssignmentInput(BaseModel):
     roleName: str = Field(min_length=1)
     scope: str = Field(min_length=1)
-    permissions: list[str] = Field(default_factory=list)
+    permissions: list[Annotated[str, Field(max_length=1024)]] = Field(default_factory=list, max_length=100)
 
 
 class IdentityScanInput(BaseModel):
@@ -32,12 +33,12 @@ class IdentityScanInput(BaseModel):
     isEnabled: bool = True
     mfaEnabled: bool | None = None
     lastSignInAt: datetime | None = None
-    assignments: list[RoleAssignmentInput] = Field(default_factory=list)
+    assignments: list[RoleAssignmentInput] = Field(default_factory=list, max_length=100)
 
 
 class IamRiskScanRequest(BaseModel):
     cloudAccountId: str
-    identities: list[IdentityScanInput] = Field(min_length=1)
+    identities: list[IdentityScanInput] = Field(min_length=1, max_length=100)
 
 
 class CreateRemediationRequest(BaseModel):
@@ -178,7 +179,7 @@ def iam_snapshot(
 @router.post("/risk/scan")
 def scan_iam_risks(
     payload: IamRiskScanRequest,
-    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    tenant: Annotated[TenantContext, Depends(require_scan_budget)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
     account = db.scalar(
