@@ -1,15 +1,16 @@
-"""Create missing tables for a fresh local development database."""
+"""Compatibility entry point for fresh development installations."""
 
-from app import models  # noqa: F401 - registers the SQLAlchemy table metadata
 from app.core.config import settings
-from app.core.database import Base, engine
+from app.core.database import engine
+from app.migrate import upgrade
 
 
 def main() -> None:
     if settings.environment != "development":
         raise SystemExit("Database initialization is restricted to development.")
     try:
-        Base.metadata.create_all(bind=engine)
+        with engine.begin() as connection:
+            upgrade(connection)
         print("Development database tables are ready.")
     finally:
         engine.dispose()
