@@ -49,7 +49,7 @@ Requests carry an HttpOnly session cookie and an active organization ID. The bac
 | Backend | Python, FastAPI, SQLAlchemy, Pydantic |
 | Frontend | TypeScript, Next.js, React |
 | Persistence | PostgreSQL 16 |
-| Development infrastructure | Docker Compose (Redis is provisioned for future use) |
+| Development infrastructure | Docker Compose (PostgreSQL and Redis-backed request quotas) |
 | Tests | Pytest and FastAPI TestClient with SQLite and PostgreSQL fixtures |
 
 ## Detection rules
@@ -82,9 +82,9 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Set `INITIAL_OWNER_SETUP_KEY` in the local `.env` to the generated private value. If the host port 5432 is occupied, update both `POSTGRES_PORT` and `DATABASE_URL` consistently. Do not commit the local environment file.
+Set `INITIAL_OWNER_SETUP_KEY` in the local `.env` to the generated private value. If the host port 5432 is occupied, update both `POSTGRES_PORT` and `DATABASE_URL` consistently. If the Redis host port changes, update both `REDIS_PORT` and `REDIS_URL`. Do not commit the local environment file.
 
-### 2. Start PostgreSQL and initialize a fresh development database
+### 2. Start PostgreSQL and Redis, and initialize a fresh development database
 
 ```cmd
 docker compose up -d --wait
@@ -228,6 +228,33 @@ When submitting an IAM scan, supply the current state of each included principal
 
 The IAM API accepts one pending or approved request per workspace, identity and rule. Duplicate requests and competing decisions return HTTP 409. Rejection or verification allows a future request. PostgreSQL row locks coordinate competing API writes.
 
+## Authentication and browser security
+
+First-owner setup uses a schema-scoped PostgreSQL transaction lock and commits the user, workspace, membership and session together. Setup keys must be private, 32 to 512 characters, and should be removed after setup. New owner passwords must be at least 12 characters and at most 72 UTF-8 bytes (bcrypt limit); login uses the same byte cap and existing password hashes. A password longer than the bcrypt limit requires an explicit account recovery procedure, not silent truncation.
+
+The API rejects unsafe browser requests with an explicit untrusted Origin (including null), or cross-site/same-site Fetch Metadata without an Origin. Configure exact dashboard origins in `CORS_ORIGINS`, e.g. `["http://localhost:3000"]` for local development, and HTTPS origins for production. Requests from the API's own origin (such as Swagger) are also accepted. Non-browser API clients without Origin/Fetch Metadata continue to use normal session and organization authorization. Set `ENVIRONMENT=production` for HTTPS deployments. Session cookies are HttpOnly, SameSite=Lax, Secure in production, and expire after the configured 1–720-hour TTL. Auth responses are non-cacheable and validation errors do not echo credentials.
+
+The bootstrap concurrency guarantee is provided by PostgreSQL, which is required for deployments. SQLite is the lightweight test backend.
+
+## Rate limits and request sizing
+
+Login, first-owner setup, resource discovery, CSPM evaluation/inventory scans and IAM scan submissions use atomic Redis fixed-window quotas shared by API workers. Redis is required for these operations in both development and production.
+
+| Setting | Default (per 60-second window) |
+|---|---:|
+| `RATE_LIMIT_LOGIN_IP` | 30 attempts per peer |
+| `RATE_LIMIT_LOGIN_ACCOUNT` | 8 attempts per normalized email, across peers |
+| `RATE_LIMIT_BOOTSTRAP_IP` | 5 attempts per peer |
+| `RATE_LIMIT_SCAN_USER` | 12 submissions shared across scan routes per organization and user |
+
+The window starts on the first admitted request; change its duration with `RATE_LIMIT_WINDOW_SECONDS`. Login counts both successful and failed attempts; all applicable quotas must have capacity before any is charged. Scan budgets are applied after organization-admin authorization, and can include requests that later fail validation or account eligibility. Limits are fixed windows, not sliding windows or a substitute for edge-level denial-of-service protection. Shared IPs and account-targeted traffic can temporarily restrict legitimate users. Redis quota keys hash subject identifiers instead of storing raw emails or IDs; hashes are not anonymization.
+
+Set `REDIS_URL=redis://127.0.0.1:6379/0` (or the actual host port) and the same `RATE_LIMIT_NAMESPACE` across workers in a deployment. Use a separate namespace and protected Redis instance for each environment. For production, provide a private authenticated Redis endpoint, use TLS where appropriate (`rediss://`), and configure Uvicorn to trust forwarded client addresses only from known proxies. The application uses the ASGI client address, not a raw forwarding header. The atomic multi-key script targets standalone Redis, not Redis Cluster.
+
+HTTP 429 includes `Retry-After` in seconds. Redis errors return HTTP 503 with `Retry-After: 5` for protected operations (no unthrottled fallback); existing sessions can still read the dashboard and sign out. Check Redis separately from the database-only readiness endpoint. Install updated Python dependencies from `services/api/requirements.lock` before starting the API.
+
+Authentication bodies are limited to 16 KiB and scan/discovery bodies to 1 MiB (HTTP 413). CSPM submissions accept at most 250 resources; inventory scans larger than 250 return 409 instead of silently scanning a partial inventory. Submit smaller explicit evaluation batches. IAM requests accept at most 100 identities, 100 assignments per identity and 100 permissions per assignment, with each permission limited to 1,024 characters. Oversized lists are rejected with HTTP 422.
+
 ## Operational checks
 
 Use `GET /health` on port 5000 for process liveness. Use `GET /ready` to check database connectivity. This runs `SELECT 1` and returns 503 on a database error. It does not validate the schema or cloud integrations.
@@ -261,7 +288,7 @@ npm run lint --workspace=apps/web -- --max-warnings=0
 npm run build --workspace=apps/web
 ```
 
-The PostgreSQL suite also exercises installation, adoption, rollback and migration history checks.
+The PostgreSQL suite also exercises installation, adoption, rollback and migration history checks. CI runs Redis integration tests alongside the PostgreSQL suite using an isolated Redis 7 service. To run those tests locally with a dedicated test Redis instance, set `TEST_REDIS_URL=redis://127.0.0.1:6379/15` (change the host/port to the test instance), execute the same pytest command, then unset the variable. Tests use unique key prefixes and remove only their own keys. Without this setting the Redis integration tests skip; the other API tests use isolated quota stubs.
 
 ## Limitations and roadmap
 

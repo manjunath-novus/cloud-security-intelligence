@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 from app.core.database import get_db
+from app.core.rate_limit import require_scan_budget
+from app.core.payload_limits import MAX_SCAN_RESOURCES
 from app.core.security import TenantContext, require_organization, require_organization_admin
 from app.models import (
     CloudAccount,
@@ -39,7 +41,7 @@ class ResourceScanInput(BaseModel):
 
 class EvaluateScanRequest(BaseModel):
     cloudAccountId: str
-    resources: list[ResourceScanInput] = Field(min_length=1)
+    resources: list[ResourceScanInput] = Field(min_length=1, max_length=MAX_SCAN_RESOURCES)
 
 
 def evaluate_azure_cspm_rules(resource: ResourceScanInput) -> list[dict[str, Any]]:
@@ -124,7 +126,7 @@ def _scan_account(db: DbSession, account_id: str, organization_id: str) -> Cloud
 @router.post("/scan/evaluate")
 def evaluate_cloud_posture(
     payload: EvaluateScanRequest,
-    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    tenant: Annotated[TenantContext, Depends(require_scan_budget)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
     account = _scan_account(db, payload.cloudAccountId, tenant.organization.id)
@@ -239,13 +241,15 @@ def _evaluate(
 @router.post("/scan/inventory/{account_id}")
 def scan_inventory(
     account_id: str,
-    tenant: Annotated[TenantContext, Depends(require_organization_admin)],
+    tenant: Annotated[TenantContext, Depends(require_scan_budget)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict[str, Any]:
     account = _scan_account(db, account_id, tenant.organization.id)
     resources = db.scalars(select(CloudResource).where(
         CloudResource.cloudAccountId == account_id
-    ).order_by(CloudResource.id)).all()
+    ).order_by(CloudResource.id).limit(MAX_SCAN_RESOURCES + 1)).all()
+    if len(resources) > MAX_SCAN_RESOURCES:
+        raise HTTPException(409, "Inventory exceeds the scan batch limit. Submit smaller evaluation batches.")
     if not resources:
         raise HTTPException(409, "Discover resources in Resource Inventory before scanning.")
     payload = EvaluateScanRequest(cloudAccountId=account_id, resources=[

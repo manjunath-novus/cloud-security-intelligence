@@ -36,7 +36,7 @@ async def internal_error(request: Request, exc: Exception) -> JSONResponse:
     # The server's outer error handler sends its own response outside user middleware.
     return JSONResponse(
         {"detail": "Internal server error."}, status_code=500,
-        headers={"X-Request-ID": request.state.request_id},
+        headers={"X-Request-ID": request.state.request_id, "Cache-Control": "no-store"},
     )
 
 
