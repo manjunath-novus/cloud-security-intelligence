@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 from app.core.database import get_db
 from app.core.security import TenantContext, require_organization, require_organization_admin
@@ -56,18 +57,14 @@ def create_cloud_account(
     tenant: Annotated[TenantContext, Depends(require_organization_admin)],
     db: Annotated[DbSession, Depends(get_db)],
 ) -> dict:
-    existing = db.scalar(
-        select(CloudAccount).where(
-            CloudAccount.organizationId == tenant.organization.id,
-            CloudAccount.provider == payload.provider,
-            CloudAccount.accountId == payload.accountId.strip(),
-        )
+    lookup = select(CloudAccount.id).where(
+        CloudAccount.organizationId == tenant.organization.id,
+        CloudAccount.provider == payload.provider,
+        CloudAccount.accountId == payload.accountId.strip(),
     )
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This cloud account is already registered.",
-        )
+    conflict = "This cloud account is already registered."
+    if db.scalar(lookup) is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict)
 
     account = CloudAccount(
         id=secrets.token_hex(16),
@@ -80,7 +77,14 @@ def create_cloud_account(
         isActive=True,
     )
     db.add(account)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # Another request can win after the initial lookup. Prisma key names vary.
+        db.rollback()
+        if db.scalar(lookup) is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict) from exc
+        raise
     db.refresh(account)
 
     return {

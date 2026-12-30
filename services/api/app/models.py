@@ -1,6 +1,6 @@
 import enum
 from datetime import datetime
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
@@ -79,6 +79,9 @@ class Organization(Base):
 
 class OrganizationMembership(Base):
     __tablename__ = "OrganizationMembership"
+    __table_args__ = (
+        Index("uq_membership_user_org", "userId", "organizationId", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     userId: Mapped[str] = mapped_column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=False)
@@ -101,6 +104,9 @@ class OrganizationMembership(Base):
 
 class Session(Base):
     __tablename__ = "Session"
+    __table_args__ = (
+        Index("ix_session_user_revoked_expiry", "userId", "revokedAt", "expiresAt"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     userId: Mapped[str] = mapped_column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=False)
@@ -116,6 +122,9 @@ class Session(Base):
 
 class CloudAccount(Base):
     __tablename__ = "CloudAccount"
+    __table_args__ = (
+        Index("uq_account_org_provider_external", "organizationId", "provider", "accountId", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     organizationId: Mapped[str] = mapped_column(
@@ -138,6 +147,9 @@ class CloudAccount(Base):
 
 class CloudResource(Base):
     __tablename__ = "CloudResource"
+    __table_args__ = (
+        Index("uq_resource_account_external", "cloudAccountId", "providerResourceId", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     cloudAccountId: Mapped[str] = mapped_column(
@@ -161,6 +173,10 @@ class CloudResource(Base):
 
 class SecurityFinding(Base):
     __tablename__ = "SecurityFinding"
+    __table_args__ = (
+        Index("uq_finding_resource_rule", "cloudResourceId", "ruleId", unique=True),
+        Index("uq_finding_identity_rule", "cloudIdentityId", "ruleId", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     cloudResourceId: Mapped[str | None] = mapped_column(
@@ -207,6 +223,9 @@ class RemediationStatus(str, enum.Enum):
 
 class CloudIdentity(Base):
     __tablename__ = "CloudIdentity"
+    __table_args__ = (
+        Index("uq_identity_account_principal", "cloudAccountId", "principalId", unique=True),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     cloudAccountId: Mapped[str] = mapped_column(
@@ -229,6 +248,9 @@ class CloudIdentity(Base):
 
 class CloudRoleAssignment(Base):
     __tablename__ = "CloudRoleAssignment"
+    __table_args__ = (
+        Index("ix_assignment_identity", "cloudIdentityId"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     cloudIdentityId: Mapped[str] = mapped_column(
@@ -267,6 +289,10 @@ class IamRemediationRequest(Base):
 
 class SecurityFindingEvent(Base):
     __tablename__ = "SecurityFindingEvent"
+    __table_args__ = (
+        Index("ix_event_finding_created", "findingId", "createdAt"),
+        Index("ix_event_cursor", "createdAt", "id"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     securityFindingId: Mapped[str] = mapped_column(
