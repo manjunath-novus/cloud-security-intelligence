@@ -89,16 +89,30 @@ Set `INITIAL_OWNER_SETUP_KEY` in the local `.env` to the generated private value
 ```cmd
 docker compose up -d --wait
 set PYTHONPATH=services\api
-.venv\Scripts\python.exe -m app.init_db
+.venv\Scripts\python.exe -m app.migrate
 .venv\Scripts\python.exe -m uvicorn app.main:app --port 5000
 ```
 
-The initialization command creates missing tables only for the development environment. It is not a schema migration system. Keep the API running.
+The PostgreSQL migration command uses `DATABASE_URL` and its current schema. It installs a frozen baseline on an empty schema and applies pending revisions on subsequent runs. The development-only `app.init_db` command delegates to the same runner. Keep the API running after setup.
 
 - Health endpoint: http://localhost:5000/health
 - Interactive API documentation: http://localhost:5000/docs
 
-#### Upgrading an existing IAM database
+#### Adopting or upgrading an existing database
+
+Stop writers and restore a backup to an isolated database. Check that `DATABASE_URL` points at the **restored copy**. For legacy IAM, finish the one-time conversion below before adoption. With the same Python environment and `PYTHONPATH` as above, run:
+
+```cmd
+.venv\Scripts\python.exe -m app.migrate --adopt --rehearse
+.venv\Scripts\python.exe -m app.migrate --adopt
+.venv\Scripts\python.exe -m app.migrate
+```
+
+The first command runs DDL and checks inside a transaction and rolls it back. Adoption skips baseline creation and validates the upgraded schema against the API models before commit. The last command should report no pending migrations. Compare row counts, IDs and role links and smoke-test the API on the copy before repeating on the intended database. An incompatible schema requires review. Do not edit the history table to bypass errors. Restore the backup into a separate database for rollback.
+
+The runner applies [numbered SQL files](services/api/migrations/versions) in one PostgreSQL transaction under a schema-specific advisory lock. It checks revision names and SHA-256 digests in `cloudsec_migrations`. Append contiguous `NNNN_description.sql` files using transactional SQL without transaction control. Keep applied files immutable. Use a dedicated schema and allow a maintenance window for DDL locks. Schema checks cover mapped columns, primary keys, mapped foreign keys and single-column unique keys. Legacy Prisma tables, compatible extra columns and timestamp types are accepted. These checks do not verify every legacy default, trigger or data value.
+
+#### One-time legacy IAM conversion
 
 Fresh installs can skip this step. Stop API writers before upgrading. Restore a backup to a separate database and rehearse the upgrade there first. For the legacy schema with `providerIdentityId`, `identityType`, role definitions and an existing `PrincipalType` enum, run the following once from the repository root in PowerShell.
 
@@ -247,11 +261,10 @@ npm run lint --workspace=apps/web -- --max-warnings=0
 npm run build --workspace=apps/web
 ```
 
-These checks validate application behavior and fresh schema creation; backwards-compatible database migrations are still planned.
+The PostgreSQL suite also exercises installation, adoption, rollback and migration history checks.
 
 ## Limitations and roadmap
 
-- Introduce explicit schema migrations.
 - Extract detection and persistence logic from route handlers.
 - Add a read-only Azure discovery integration.
 - Integrate advisory context into security findings where the resource or product can be reliably matched.
