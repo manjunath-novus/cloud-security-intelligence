@@ -6,8 +6,8 @@ import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, select, update
+from pydantic import BaseModel, EmailStr, Field, field_validator
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session as DbSession
 
 from app.core.config import settings
@@ -18,6 +18,7 @@ from app.core.security import (
     hash_password,
     hash_session_token,
     verify_password,
+    valid_bcrypt_password,
 )
 from app.models import (
     Organization,
@@ -33,15 +34,35 @@ router = APIRouter(prefix="/api", tags=["Authentication"])
 
 
 class BootstrapRequest(BaseModel):
-    setupKey: str = Field(min_length=32)
+    setupKey: str = Field(min_length=32, max_length=512)
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=12, max_length=72)
     organizationName: str = Field(min_length=2, max_length=100)
+
+    _bcrypt_bytes = field_validator("password")(valid_bcrypt_password)
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=72)
+
+    _bcrypt_bytes = field_validator("password")(valid_bcrypt_password)
+
+
+# Public dummy hash with the same bcrypt work factor as new credentials.
+DUMMY_PASSWORD_HASH = "$2b$12$1dvM./sQWShLhAtiIYlmB.2qlsO1.MumhsXp578PaEzAqZBmPxq76"
+
+
+def _set_session_cookie(response: Response, token: str, expires_at: datetime) -> None:
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=token,
+        httponly=True,
+        secure=settings.environment == "production",
+        samesite="lax",
+        path="/",
+        expires=expires_at,
+    )
 
 
 @router.post("/bootstrap/initial-owner", status_code=status.HTTP_201_CREATED)
@@ -63,6 +84,9 @@ def bootstrap_initial_owner(
     if not hmac.compare_digest(supplied_digest, expected_digest):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid setup key.")
 
+    # All PostgreSQL workers serialize the initial-owner check within this schema.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(126120, hashtext(current_schema()::text))"))
     existing_count = db.scalar(select(func.count()).select_from(User)) or 0
     if existing_count > 0:
         raise HTTPException(
@@ -100,18 +124,10 @@ def bootstrap_initial_owner(
     )
 
     db.add_all([user, organization, membership])
-    db.commit()
-
+    db.flush()
     token, expires_at = create_user_session(db, user.id, user_agent)
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=token,
-        httponly=True,
-        secure=settings.environment == "production",
-        samesite="lax",
-        path="/",
-        expires=expires_at,
-    )
+    db.commit()
+    _set_session_cookie(response, token, expires_at)
 
     return {
         "message": "Initial owner created successfully.",
@@ -137,19 +153,14 @@ def login(
     user_agent: Annotated[str | None, Header(alias="User-Agent")] = None,
 ) -> dict:
     user = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
-    if not user or user.status != UserStatus.ACTIVE or not verify_password(payload.password, user.passwordHash):
+    active = user is not None and user.status == UserStatus.ACTIVE
+    verified = verify_password(payload.password, user.passwordHash if active else DUMMY_PASSWORD_HASH)
+    if not active or not verified:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
     token, expires_at = create_user_session(db, user.id, user_agent)
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=token,
-        httponly=True,
-        secure=settings.environment == "production",
-        samesite="lax",
-        path="/",
-        expires=expires_at,
-    )
+    db.commit()
+    _set_session_cookie(response, token, expires_at)
 
     return {
         "message": "Login successful.",
@@ -163,7 +174,7 @@ def logout(
     db: Annotated[DbSession, Depends(get_db)],
     session_token: Annotated[str | None, Cookie(alias=settings.session_cookie_name)] = None,
 ) -> dict[str, str]:
-    if session_token:
+    if session_token and len(session_token) <= 256:
         session_row = db.scalar(
             select(Session).where(Session.tokenHash == hash_session_token(session_token))
         )
@@ -171,7 +182,8 @@ def logout(
             session_row.revokedAt = datetime.now(timezone.utc)
             db.commit()
 
-    response.delete_cookie(key=settings.session_cookie_name, path="/")
+    response.delete_cookie(key=settings.session_cookie_name, path="/", httponly=True,
+                           secure=settings.environment == "production", samesite="lax")
     return {"message": "Logout successful."}
 
 

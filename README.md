@@ -228,6 +228,14 @@ When submitting an IAM scan, supply the current state of each included principal
 
 The IAM API accepts one pending or approved request per workspace, identity and rule. Duplicate requests and competing decisions return HTTP 409. Rejection or verification allows a future request. PostgreSQL row locks coordinate competing API writes.
 
+## Authentication and browser security
+
+First-owner setup uses a schema-scoped PostgreSQL transaction lock and commits the user, workspace, membership and session together. Setup keys must be private, 32 to 512 characters, and should be removed after setup. New owner passwords must be at least 12 characters and at most 72 UTF-8 bytes (bcrypt limit); login uses the same byte cap and existing password hashes. A password longer than the bcrypt limit requires an explicit account recovery procedure, not silent truncation.
+
+The API rejects unsafe browser requests with an explicit untrusted Origin (including null), or cross-site/same-site Fetch Metadata without an Origin. Configure exact dashboard origins in `CORS_ORIGINS`, e.g. `["http://localhost:3000"]` for local development, and HTTPS origins for production. Requests from the API's own origin (such as Swagger) are also accepted. Non-browser API clients without Origin/Fetch Metadata continue to use normal session and organization authorization. Set `ENVIRONMENT=production` for HTTPS deployments. Session cookies are HttpOnly, SameSite=Lax, Secure in production, and expire after the configured 1–720-hour TTL. Auth responses are non-cacheable and validation errors do not echo credentials.
+
+The bootstrap concurrency guarantee is provided by PostgreSQL, which is required for deployments. SQLite is the lightweight test backend.
+
 ## Operational checks
 
 Use `GET /health` on port 5000 for process liveness. Use `GET /ready` to check database connectivity. This runs `SELECT 1` and returns 503 on a database error. It does not validate the schema or cloud integrations.
