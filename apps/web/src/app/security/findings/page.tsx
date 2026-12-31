@@ -27,7 +27,7 @@ import { apiRequest } from "@/lib/api";
 type Provider = "AZURE" | "AWS" | "GCP";
 type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFORMATIONAL";
 type FindingStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
-type DiscoverySource = "SIMULATED" | "LIVE" | "OTHER";
+type DiscoverySource = "SIMULATED" | "LIVE" | "SUBMITTED" | "AZURE_ARM" | "OTHER";
 
 type CloudAccount = {
   id: string;
@@ -208,7 +208,7 @@ function getDiscoverySource(finding: SecurityFinding): DiscoverySource {
     finding.cloudResource?.discoverySource ??
     finding.cloudIdentity?.discoverySource;
 
-  return source === "LIVE" || source === "SIMULATED" ? source : "OTHER";
+  return source === "LIVE" || source === "SIMULATED" || source === "SUBMITTED" || source === "AZURE_ARM" ? source : "OTHER";
 }
 
 export default function SecurityFindingsPage() {
@@ -686,7 +686,15 @@ export default function SecurityFindingsPage() {
                 <p className="text-2xl font-semibold tabular-nums">
                   {summary?.bySource.LIVE ?? 0}
                 </p>
-                <p className="mt-1 text-xs text-emerald-400">Live</p>
+                <p className="mt-1 text-xs text-emerald-400">Live (legacy)</p>
+              </div>
+              <div>
+                <p className="text-2xl font-semibold tabular-nums">{summary?.bySource.SUBMITTED ?? 0}</p>
+                <p className="mt-1 text-xs text-muted-foreground">Submitted</p>
+              </div>
+              <div>
+                <p className="text-2xl font-semibold tabular-nums">{summary?.bySource.AZURE_ARM ?? 0}</p>
+                <p className="mt-1 text-xs text-muted-foreground">Azure ARM</p>
               </div>
               <div>
                 <p className="text-2xl font-semibold tabular-nums">{summary?.bySource.OTHER ?? 0}</p>

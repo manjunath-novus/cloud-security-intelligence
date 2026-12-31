@@ -13,7 +13,7 @@ def test_filtered_totals_do_not_depend_on_visible_page(client, workspace):
     assert len(first["findings"]) == 1
     assert page(page=4)["summary"] == summary
     assert len(summary["resourceTypes"]) == 4
-    assert summary["bySource"] == {"SIMULATED": 4, "LIVE": 0, "OTHER": 0}
+    assert summary["bySource"] == {"SIMULATED": 4, "LIVE": 0, "SUBMITTED": 0, "AZURE_ARM": 0, "OTHER": 0}
     assert summary["bySeverity"]["CRITICAL"] == 2
     assert summary["byStatus"]["OPEN"] == 4
     finding = page(severity="CRITICAL")["findings"][0]

@@ -332,3 +332,13 @@ The PostgreSQL suite also exercises installation, adoption, rollback and migrati
 The [CISA KEV report](docs/threat-intel/README.md) validates and sorts the official catalog mirror, then publishes a content-addressed Actions artifact only if an identical unexpired report is unavailable. It uses read-only repository permissions and creates no Git commits. After merging the replacement workflow, enable it manually if GitHub still shows the previous disabled state.
 
 Stop the local API/dashboard with Ctrl+C and use `docker compose down` to stop dependencies. Named volumes retain development data.
+
+### Inventory adapter contract
+
+Discovery collects at most 10 pages and 250 validated observations per request before writing.
+An incomplete response, invalid metadata or duplicate ID aborts the batch. Missing rows and their
+findings remain available for review. Repeated observations update the same account/resource key.
+Fixture data is SIMULATED. New explicit evaluation inputs are SUBMITTED. Existing LIVE and
+FASTAPI_CSPM_SCANNER labels remain unchanged. Submitted inputs cannot overwrite a different
+source. Scan saved resources through the inventory endpoint instead. Source labels describe the
+inventory row and do not certify the freshness of historical findings.
