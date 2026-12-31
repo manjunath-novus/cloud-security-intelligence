@@ -7,6 +7,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 from app.core.database import get_db
 from app.core.security import TenantContext, require_organization, require_organization_admin
+from app.discovery.azure import binding
+from app.discovery.base import Scope
 from app.models import CloudAccount
 
 router = APIRouter(prefix="/api/cloud-accounts", tags=["Cloud Accounts"])
@@ -27,6 +29,7 @@ def serialize_account(account: CloudAccount) -> dict:
         "name": account.name,
         "provider": account.provider,
         "accountId": account.accountId,
+        "azureInventoryGroup": binding(Scope(account.id, account.organizationId, account.provider, account.accountId)),
         "environment": account.environment,
         "region": account.region,
         "isActive": account.isActive,

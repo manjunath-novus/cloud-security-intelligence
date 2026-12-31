@@ -594,10 +594,8 @@ export default function Home() {
               Cloud connection status
             </p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              These records represent accounts registered in this
-              application. Live cloud discovery and security assessment
-              will be implemented through provider integrations in a
-              later development milestone.
+              Registration alone does not connect a cloud account. Open Resource Inventory
+              to see which Azure accounts have read-only discovery enabled. AWS and GCP use demo data.
             </p>
           </div>
         </div>

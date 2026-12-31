@@ -17,6 +17,7 @@ import {
   Zap,
 } from "lucide-react";
 
+import { useCanManageAccounts } from "@/components/providers/session";
 import { AppShell } from "@/components/layout/app-shell";
 import { ApiError, apiRequest } from "@/lib/api";
 
@@ -29,6 +30,7 @@ type CloudAccount = {
   provider: Provider;
   accountId: string;
   isActive: boolean;
+  azureInventoryGroup?: string | null;
 };
 
 type AccountsResponse = {
@@ -218,21 +220,26 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
     }
   }
 
-  const canDiscover = accounts.some(a => a.id === selectedAccount && a.isActive);
+  const selected = accounts.find(a => a.id === selectedAccount);
+  const canDiscover = useCanManageAccounts() && selected?.isActive;
+  const azureGroup = selected?.azureInventoryGroup;
 
-  async function discoverResources() {
+  async function discoverResources(mode: "azure" | "simulated") {
     if (!canDiscover) {
       setError("Select an active cloud account before starting discovery.");
       return;
     }
 
+    if (mode === "azure" && (!azureGroup || !window.confirm(
+      `Read inventory from ${azureGroup} and save it in this workspace? Azure resources will remain unchanged.`
+    ))) return;
     setDiscovering(true);
     setError("");
     setSuccess("");
 
     try {
       const data = await apiRequest<DiscoverResponse>(
-        `/resources/discover/${selectedAccount}`,
+        `/resources/discover/${encodeURIComponent(selectedAccount)}?mode=${mode}`,
         { method: "POST" }
       );
 
@@ -272,7 +279,7 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
   ).length;
 
   const liveCount = resources.filter(
-    (resource) => resource.discoverySource === "LIVE"
+    (resource) => resource.discoverySource === "AZURE_ARM"
   ).length;
 
   const activeAccounts = accounts.filter(
@@ -317,12 +324,12 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
             </button>
 
             <button
-              onClick={discoverResources}
+              onClick={() => discoverResources(azureGroup ? "azure" : "simulated")}
               disabled={discovering || !canDiscover}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Zap className="h-4 w-4" />
-              {discovering ? "Discovering..." : "Run discovery"}
+              {discovering ? "Discovering..." : azureGroup ? "Read Azure inventory" : "Run discovery"}
             </button>
           </div>
         </div>
@@ -333,8 +340,9 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
           <div>
             <p className="text-sm font-medium">Discovery status</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              Discovery uses simulated inventory. Select an active cloud account
-              to sync its demo resources. Inactive accounts remain available for review.
+              {azureGroup
+                ? `Read-only Azure inventory · ${azureGroup}. Only resource identity and location are imported. Configuration checks are unavailable for this inventory.`
+                : "Demo discovery saves simulated resources. Select an active account to see its discovery mode."}
             </p>
           </div>
         </div>
@@ -382,10 +390,10 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
             description="Development discovery data"
           />
           <SummaryCard
-            label="Live resources"
+            label="Azure ARM resources"
             value={liveCount}
             icon={Database}
-            description="Verified live discovery records"
+            description="Imported on this page · may be stale"
           />
         </div>
 
@@ -443,6 +451,7 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
             >
               <option value="all">All sources</option>
               <option value="SIMULATED">Simulated</option>
+              <option value="AZURE_ARM">Azure ARM</option>
               <option value="LIVE">Live (legacy)</option>
               <option value="SUBMITTED">Submitted</option>
               <option value="FASTAPI_CSPM_SCANNER">Legacy scanner</option>
@@ -514,7 +523,7 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
                       <td className="px-5 py-4">
                         <span
                           className={
-                            resource.discoverySource === "LIVE"
+                            resource.discoverySource === "AZURE_ARM"
                               ? "text-emerald-400"
                               : "text-amber-400"
                           }
