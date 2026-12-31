@@ -134,7 +134,8 @@ def evaluate_cloud_posture(
 
 
 def _evaluate(
-    payload: EvaluateScanRequest, account: CloudAccount, tenant: TenantContext, db: DbSession
+    payload: EvaluateScanRequest, account: CloudAccount, tenant: TenantContext, db: DbSession,
+    *, inventory: bool = False,
 ) -> dict[str, Any]:
     if len({r.providerResourceId for r in payload.resources}) != len(payload.resources):
         raise HTTPException(422, "Each provider resource ID may appear only once per scan.")
@@ -159,12 +160,22 @@ def _evaluate(
                 provider=account.provider,
                 region=item.region,
                 metadata_=item.metadata,
-                discoverySource="FASTAPI_CSPM_SCANNER",
+                discoverySource="SUBMITTED",
             )
             db.add(resource_row)
             db.flush()
 
-        else:
+        elif resource_row.discoverySource.upper() == "SIMULATED":
+            # Existing clients post the discovery response straight back for evaluation.
+            stored = ResourceScanInput(providerResourceId=resource_row.providerResourceId,
+                name=resource_row.name, resourceType=resource_row.resourceType,
+                region=resource_row.region, metadata=resource_row.metadata_)
+            if item != stored:
+                raise HTTPException(409, "Submitted data cannot overwrite simulated inventory.")
+            item = stored
+        elif not inventory:
+            if resource_row.discoverySource.upper() not in {"SUBMITTED", "FASTAPI_CSPM_SCANNER"}:
+                raise HTTPException(409, "Submitted data cannot overwrite another inventory source.")
             resource_row.name = item.name
             resource_row.resourceType = item.resourceType
             resource_row.region = item.region
@@ -259,7 +270,7 @@ def scan_inventory(
         )
         for r in resources
     ])
-    return _evaluate(payload, account, tenant, db)
+    return _evaluate(payload, account, tenant, db, inventory=True)
 
 
 @router.get("/findings")
@@ -305,13 +316,14 @@ def list_security_findings(
     groups = db.execute(stmt.with_only_columns(*dimensions, func.count()).group_by(*dimensions))
     by_severity = {value.value: 0 for value in SecuritySeverity}
     by_status = {value.value: 0 for value in FindingStatus}
-    by_source = {"SIMULATED": 0, "LIVE": 0, "OTHER": 0}
+    by_source = {"SIMULATED": 0, "LIVE": 0, "SUBMITTED": 0, "AZURE_ARM": 0, "OTHER": 0}
     resource_types = set()
     total = 0
     for level, state, source, kind, size in groups:
         total += size
         by_severity[level.value] += size
         by_status[state.value] += size
+        source = source.upper()
         by_source[source if source in by_source else "OTHER"] += size
         resource_types.add(kind)
 

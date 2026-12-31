@@ -21,7 +21,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { ApiError, apiRequest } from "@/lib/api";
 
 type Provider = "AZURE" | "AWS" | "GCP";
-type DiscoverySource = "SIMULATED" | "LIVE";
+type DiscoverySource = "SIMULATED" | "LIVE" | "SUBMITTED" | "AZURE_ARM" | "FASTAPI_CSPM_SCANNER";
 
 type CloudAccount = {
   id: string;
@@ -443,7 +443,9 @@ function formatResourcesApiError(err: unknown, fallback: string): string {
             >
               <option value="all">All sources</option>
               <option value="SIMULATED">Simulated</option>
-              <option value="LIVE">Live</option>
+              <option value="LIVE">Live (legacy)</option>
+              <option value="SUBMITTED">Submitted</option>
+              <option value="FASTAPI_CSPM_SCANNER">Legacy scanner</option>
             </select>
           </div>
 

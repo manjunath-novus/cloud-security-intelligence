@@ -14,6 +14,8 @@ from app.core.security import (
 )
 from app.core.database import get_db
 from app.core.rate_limit import require_scan_budget
+from app.discovery.base import DiscoveryError, Scope, collect
+from app.discovery.fixtures import FixtureAdapter
 from app.models import CloudAccount, CloudResource
 
 router = APIRouter(prefix="/api/resources", tags=["resources"])
@@ -34,60 +36,6 @@ def _serialize_resource(resource: CloudResource, account: CloudAccount | None = 
         "createdAt": resource.createdAt.isoformat() if getattr(resource, "createdAt", None) else None,
         "updatedAt": resource.updatedAt.isoformat() if getattr(resource, "updatedAt", None) else None,
     }
-
-
-def _simulated_resources_for_account(account: CloudAccount) -> list[dict[str, Any]]:
-    provider = account.provider.value if hasattr(account.provider, "value") else str(account.provider)
-    scope = account.accountId or account.id
-
-    if provider == "AZURE":
-        return [
-            {
-                "providerResourceId": f"/subscriptions/{scope}/resourceGroups/rg-sec/providers/Microsoft.Storage/storageAccounts/stpub{account.id[:6]}",
-                "name": f"stpub-{account.id[:6]}",
-                "resourceType": "Microsoft.Storage/storageAccounts",
-                "region": "eastus",
-                "metadataJson": {"allowBlobPublicAccess": True},
-            },
-            {
-                "providerResourceId": f"/subscriptions/{scope}/resourceGroups/rg-sec/providers/Microsoft.Compute/disks/osdisk-{account.id[:6]}",
-                "name": f"osdisk-{account.id[:6]}",
-                "resourceType": "Microsoft.Compute/disks",
-                "region": "eastus",
-                "metadataJson": {"encryptionEnabled": False},
-            },
-            {
-                "providerResourceId": f"/subscriptions/{scope}/resourceGroups/rg-sec/providers/Microsoft.Network/networkSecurityGroups/nsg-ssh-{account.id[:6]}",
-                "name": f"nsg-ssh-{account.id[:6]}",
-                "resourceType": "Microsoft.Network/networkSecurityGroups",
-                "region": "eastus",
-                "metadataJson": {"openInboundPorts": [22], "sourceAddressPrefix": "0.0.0.0/0"},
-            },
-            {
-                "providerResourceId": f"/subscriptions/{scope}/resourceGroups/rg-sec/providers/Microsoft.KeyVault/vaults/kv-{account.id[:6]}",
-                "name": f"kv-{account.id[:6]}",
-                "resourceType": "Microsoft.KeyVault/vaults",
-                "region": "eastus",
-                "metadataJson": {"purgeProtectionEnabled": False},
-            },
-        ]
-
-    return [
-        {
-            "providerResourceId": f"{provider.lower()}:{scope}:bucket-{account.id[:6]}",
-            "name": f"bucket-{account.id[:6]}",
-            "resourceType": "StorageBucket",
-            "region": "us-east-1",
-            "metadataJson": {"publicAccess": True},
-        },
-        {
-            "providerResourceId": f"{provider.lower()}:{scope}:volume-{account.id[:6]}",
-            "name": f"volume-{account.id[:6]}",
-            "resourceType": "BlockVolume",
-            "region": "us-east-1",
-            "metadataJson": {"encryptionEnabled": False},
-        },
-    ]
 
 
 @router.get("")
@@ -193,50 +141,40 @@ def discover_resources(
     if not account.isActive:
         raise HTTPException(409, "Choose an active account for discovery.")
 
+    scope = Scope(account.id, org_id, account.provider, account.accountId)
+    adapter = FixtureAdapter()
+    try:
+        observations = collect(adapter, scope)
+    except DiscoveryError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
     now = datetime.now(timezone.utc)
-    templates = _simulated_resources_for_account(account)
-    upserted: list[CloudResource] = []
+    existing = {r.providerResourceId: r for r in db.scalars(select(CloudResource).where(
+        CloudResource.cloudAccountId == account.id,
+        CloudResource.providerResourceId.in_([row.providerResourceId for row in observations]),
+    ))}
+    if any(row.discoverySource.upper() != adapter.source for row in existing.values()):
+        raise HTTPException(409, "Resource ID belongs to a different inventory source.")
+    upserted = []
+    for item in observations:
+        row = existing.get(item.providerResourceId)
+        if row is None:
+            row = CloudResource(id=secrets.token_hex(16), cloudAccountId=account.id,
+                                providerResourceId=item.providerResourceId, provider=account.provider,
+                                discoverySource=adapter.source)
+            db.add(row)
+        row.name = item.name
+        row.resourceType = item.resourceType
+        row.region = item.region
+        row.metadata_ = item.metadataJson.model_dump(exclude_none=True)
+        row.updatedAt = now
+        upserted.append(row)
 
-    for item in templates:
-        existing = db.scalar(
-            select(CloudResource)
-            .join(CloudAccount, CloudResource.cloudAccountId == CloudAccount.id)
-            .where(
-                CloudAccount.organizationId == org_id,
-                CloudResource.cloudAccountId == account.id,
-                CloudResource.providerResourceId == item["providerResourceId"],
-            )
-        )
-        if existing:
-            existing.name = item["name"]
-            existing.resourceType = item["resourceType"]
-            existing.region = item["region"]
-            existing.metadata_ = item["metadataJson"]
-            existing.provider = account.provider
-            existing.discoverySource = "SIMULATED"
-            existing.updatedAt = now
-            upserted.append(existing)
-        else:
-            resource = CloudResource(
-                id=secrets.token_hex(16),
-                cloudAccountId=account.id,
-                providerResourceId=item["providerResourceId"],
-                name=item["name"],
-                resourceType=item["resourceType"],
-                region=item["region"],
-                provider=account.provider,
-                metadata_=item["metadataJson"],
-                discoverySource="SIMULATED",
-            )
-            db.add(resource)
-            upserted.append(resource)
-
-    db.commit()
-    for res in upserted:
-        db.refresh(res)
-
-    return {
-        "cloudAccountId": account.id,
-        "discoveredCount": len(upserted),
-        "items": [_serialize_resource(res, account) for res in upserted],
+    db.flush()
+    result = {
+        "cloudAccountId": account.id, "discoverySource": adapter.source,
+        "discoveredCount": len(upserted), "created": len(upserted) - len(existing),
+        "updated": len(existing), "items": [_serialize_resource(row, account) for row in upserted],
     }
+    db.commit()
+    return result
