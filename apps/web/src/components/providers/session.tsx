@@ -5,16 +5,24 @@ import { LogOut, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  ApiError, bootstrapInitialOwner, clearActiveOrganizationId, getActiveOrganizationId,
+  ApiError, acceptWorkspaceInvitation, bootstrapInitialOwner, clearActiveOrganizationId, getActiveOrganizationId,
   getCurrentUser, loginUser, logoutUser, setActiveOrganizationId,
 } from "@/lib/api";
 
 type Session = Awaited<ReturnType<typeof getCurrentUser>>;
 const Workspace = createContext<Session | null>(null);
 
+export function useWorkspaceSession() {
+  return useContext(Workspace);
+}
+
+export function useWorkspaceRole() {
+  const session = useWorkspaceSession();
+  return session?.organizations.find(org => org.id === getActiveOrganizationId())?.role;
+}
+
 export function useCanManageAccounts() {
-  const session = useContext(Workspace);
-  const role = session?.organizations.find(org => org.id === getActiveOrganizationId())?.role;
+  const role = useWorkspaceRole();
   return role === "OWNER" || role === "ADMIN";
 }
 
@@ -23,7 +31,9 @@ function message(err: unknown) {
 }
 
 function SignIn({ onSuccess }: { onSuccess: () => void }) {
-  const [setup, setSetup] = useState(false);
+  const [mode, setMode] = useState<"login" | "setup" | "invite">("login");
+  const setup = mode === "setup";
+  const invite = mode === "invite";
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -39,6 +49,8 @@ function SignIn({ onSuccess }: { onSuccess: () => void }) {
         await bootstrapInitialOwner({
           ...credentials, organizationName: field("organization").trim(), setupKey: field("key"),
         });
+      } else if (invite) {
+        await acceptWorkspaceInvitation({ ...credentials, token: field("token").trim() });
       } else {
         await loginUser(credentials);
       }
@@ -56,13 +68,14 @@ function SignIn({ onSuccess }: { onSuccess: () => void }) {
           <ShieldCheck size={23} /> Cloud Security Intelligence
         </div>
         <h1 className="mt-7 text-2xl font-semibold tracking-tight">
-          {setup ? "Set up the first workspace" : "Sign in to your workspace"}
+          {setup ? "Set up the first workspace" : invite ? "Accept a workspace invitation" : "Sign in to your workspace"}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {setup ? "Use the setup key from your API configuration. This step runs once per installation."
+            : invite ? "Enter the private invitation token and invited email. Existing users use their current password; new users choose at least 12 characters."
             : "Manage cloud inventory, review findings and track remediation."}
         </p>
-        <form onSubmit={submit} className="mt-6 space-y-4 text-sm" key={String(setup)}>
+        <form onSubmit={submit} className="mt-6 space-y-4 text-sm" key={mode}>
           {setup && <>
             <label className="grid gap-2">Organization
               <Input name="organization" minLength={2} maxLength={100} required autoComplete="organization" />
@@ -71,22 +84,29 @@ function SignIn({ onSuccess }: { onSuccess: () => void }) {
               <Input type="password" name="key" required minLength={32} autoComplete="off" />
             </label>
           </>}
+          {invite && <label className="grid gap-2">Invitation token
+            <Input name="token" type="password" required minLength={64} maxLength={64} autoComplete="off" />
+          </label>}
           <label className="grid gap-2">Email
             <Input name="email" type="email" required autoComplete="username" />
           </label>
           <label className="grid gap-2">Password {setup && "(12 or more characters)"}
             <Input name="password" type="password" required minLength={setup ? 12 : 1}
-              maxLength={128} autoComplete={setup ? "new-password" : "current-password"} />
+              maxLength={72} autoComplete={setup ? "new-password" : "current-password"} />
           </label>
           {error && <p role="alert" className="text-destructive">{error}</p>}
           <Button type="submit" disabled={busy} className="mt-2 h-10 w-full">
-            {busy ? "Please wait…" : setup ? "Create workspace" : "Sign in"}
+            {busy ? "Please wait…" : setup ? "Create workspace" : invite ? "Join workspace" : "Sign in"}
           </Button>
         </form>
         <button type="button" className="mt-5 w-full text-sm text-primary hover:underline"
-          disabled={busy} onClick={() => { setSetup(!setup); setError(""); }}>
-          {setup ? "Back to sign in" : "First time here? Set up the initial owner"}
+          disabled={busy} onClick={() => { setMode(mode === "login" ? "setup" : "login"); setError(""); }}>
+          {mode === "login" ? "First time here? Set up the initial owner" : "Back to sign in"}
         </button>
+        {mode === "login" && <button type="button" className="mt-3 w-full text-sm text-primary hover:underline"
+          disabled={busy} onClick={() => { setMode("invite"); setError(""); }}>
+          Have an invitation? Join a workspace
+        </button>}
       </section>
     </main>
   );

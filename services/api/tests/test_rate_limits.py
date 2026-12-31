@@ -215,3 +215,13 @@ def test_inventory_over_batch_limit_does_not_mutate_findings(client, workspace, 
     assert "batch limit" in result.json()["detail"]
     assert db_session.scalar(select(func.count()).select_from(SecurityFinding)) == 0
     assert db_session.scalar(select(func.count()).select_from(CloudResource)) == 251
+
+
+def test_invitation_acceptance_shares_login_budget(client, workspace, real_limiter, monkeypatch):
+    monkeypatch.setattr(settings, "rate_limit_login_account", 1)
+    assert client.post(LOGIN, json=BAD_LOGIN).status_code == 401
+    rejected = client.post("/api/auth/invitations/accept", json={
+        **BAD_LOGIN, "token": "a" * 64,
+    })
+    assert rejected.status_code == 429
+    assert int(rejected.headers["Retry-After"]) > 0

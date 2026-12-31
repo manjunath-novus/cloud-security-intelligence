@@ -5,7 +5,7 @@ from app.core.payload_limits import PayloadLimits
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.operations import RequestDiagnostics, internal_error, router as operations_router
 from app.core.config import settings
-from app.routers import activity, auth, cloud_accounts, iam_risk, resources, security_scanner
+from app.routers import activity, auth, cloud_accounts, iam_risk, resources, security_scanner, workspace_invitations
 
 app = FastAPI(
     title=settings.app_name,
@@ -30,6 +30,7 @@ app.add_exception_handler(Exception, internal_error)
 app.add_exception_handler(RequestValidationError, validation_error)
 app.include_router(operations_router)
 app.include_router(auth.router)
+app.include_router(workspace_invitations.router)
 app.include_router(cloud_accounts.router)
 app.include_router(security_scanner.router)
 app.include_router(activity.router)

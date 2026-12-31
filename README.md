@@ -236,9 +236,26 @@ The API rejects unsafe browser requests with an explicit untrusted Origin (inclu
 
 The bootstrap concurrency guarantee is provided by PostgreSQL, which is required for deployments. SQLite is the lightweight test backend.
 
+## Workspace invitations
+
+Owners can invite administrators, security analysts and viewers; admins can invite analysts and viewers. Owners cannot be invited. Open **Settings → Workspace invitations**, enter the recipient email and choose a role and expiry (1–168 hours in the API). The server returns a random 256-bit token once, stores only its SHA-256 hash and never includes the token or hash in the list. Share it privately with the intended recipient; no email delivery is implemented. Never put a token into a URL, logs or source control.
+
+In the sign-in screen choose **Have an invitation? Join a workspace**, then enter the invited email and token. Existing users must prove their current password; new accounts require at least 12 characters and at most 72 UTF-8 bytes. Acceptance atomically creates the membership, consumes the token and issues a session, rechecking the active workspace and the issuer's current permission. If already signed in, sign out first. Existing workspace memberships and password hashes are preserved. Expired, revoked, replayed, wrong-email and ineligible-issuer tokens cannot grant access. The normal public registration route remains disabled.
+
+The tenant header scopes issue, list and revoke requests. Invitation acceptance derives its workspace from the token, not a caller-supplied workspace header. PostgreSQL workspace row locks serialize invitation/membership writes; an additional per-email transaction lock coordinates competing first-time registrations across workspaces. SQLite is the lightweight test backend and does not provide these production locking guarantees. Rejected invitations remain intact for administrative review.
+
+`0003_workspace_invitations.sql` adds a new `WorkspaceInvitation` table. It does **not** modify or activate old Prisma `OrganizationInvitation` rows. Existing deployments must back up and rehearse the migration before upgrading. Old invitation tokens are not imported; issue new invitations.
+
+| Method | Endpoint | Access |
+|---|---|---|
+| POST | /api/workspace/invitations | Owner/admin, restricted roles |
+| GET | /api/workspace/invitations | Owner/admin, paginated |
+| DELETE | /api/workspace/invitations/{invitation_id} | Owner/admin, restricted roles |
+| POST | /api/auth/invitations/accept | Valid token + invited email + password |
+
 ## Rate limits and request sizing
 
-Login, first-owner setup, resource discovery, CSPM evaluation/inventory scans and IAM scan submissions use atomic Redis fixed-window quotas shared by API workers. Redis is required for these operations in both development and production.
+Login, invitation acceptance, first-owner setup, resource discovery, CSPM evaluation/inventory scans and IAM scan submissions use atomic Redis fixed-window quotas shared by API workers. Redis is required for these operations in both development and production.
 
 | Setting | Default (per 60-second window) |
 |---|---:|
@@ -247,13 +264,13 @@ Login, first-owner setup, resource discovery, CSPM evaluation/inventory scans an
 | `RATE_LIMIT_BOOTSTRAP_IP` | 5 attempts per peer |
 | `RATE_LIMIT_SCAN_USER` | 12 submissions shared across scan routes per organization and user |
 
-The window starts on the first admitted request; change its duration with `RATE_LIMIT_WINDOW_SECONDS`. Login counts both successful and failed attempts; all applicable quotas must have capacity before any is charged. Scan budgets are applied after organization-admin authorization, and can include requests that later fail validation or account eligibility. Limits are fixed windows, not sliding windows or a substitute for edge-level denial-of-service protection. Shared IPs and account-targeted traffic can temporarily restrict legitimate users. Redis quota keys hash subject identifiers instead of storing raw emails or IDs; hashes are not anonymization.
+The window starts on the first admitted request; change its duration with `RATE_LIMIT_WINDOW_SECONDS`. Login and invitation acceptance share the login quotas and count both successful and failed attempts; all applicable quotas must have capacity before any is charged. Scan budgets are applied after organization-admin authorization, and can include requests that later fail validation or account eligibility. Limits are fixed windows, not sliding windows or a substitute for edge-level denial-of-service protection. Shared IPs and account-targeted traffic can temporarily restrict legitimate users. Redis quota keys hash subject identifiers instead of storing raw emails or IDs; hashes are not anonymization.
 
 Set `REDIS_URL=redis://127.0.0.1:6379/0` (or the actual host port) and the same `RATE_LIMIT_NAMESPACE` across workers in a deployment. Use a separate namespace and protected Redis instance for each environment. For production, provide a private authenticated Redis endpoint, use TLS where appropriate (`rediss://`), and configure Uvicorn to trust forwarded client addresses only from known proxies. The application uses the ASGI client address, not a raw forwarding header. The atomic multi-key script targets standalone Redis, not Redis Cluster.
 
 HTTP 429 includes `Retry-After` in seconds. Redis errors return HTTP 503 with `Retry-After: 5` for protected operations (no unthrottled fallback); existing sessions can still read the dashboard and sign out. Check Redis separately from the database-only readiness endpoint. Install updated Python dependencies from `services/api/requirements.lock` before starting the API.
 
-Authentication bodies are limited to 16 KiB and scan/discovery bodies to 1 MiB (HTTP 413). CSPM submissions accept at most 250 resources; inventory scans larger than 250 return 409 instead of silently scanning a partial inventory. Submit smaller explicit evaluation batches. IAM requests accept at most 100 identities, 100 assignments per identity and 100 permissions per assignment, with each permission limited to 1,024 characters. Oversized lists are rejected with HTTP 422.
+Authentication and invitation issue bodies are limited to 16 KiB and scan/discovery bodies to 1 MiB (HTTP 413). CSPM submissions accept at most 250 resources; inventory scans larger than 250 return 409 instead of silently scanning a partial inventory. Submit smaller explicit evaluation batches. IAM requests accept at most 100 identities, 100 assignments per identity and 100 permissions per assignment, with each permission limited to 1,024 characters. Oversized lists are rejected with HTTP 422.
 
 ## Operational checks
 

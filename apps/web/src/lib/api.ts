@@ -220,3 +220,15 @@ export async function bootstrapInitialOwner(payload: {
 
   return result;
 }
+
+export async function acceptWorkspaceInvitation(payload: {
+  token: string; email: string; password: string;
+}) {
+  const result = await apiRequest<{
+    user: AuthUser; organization: OrganizationSummary & { role: string };
+  }>("/auth/invitations/accept", {
+    method: "POST", body: JSON.stringify(payload), skipOrganizationHeader: true,
+  });
+  setActiveOrganizationId(result.organization.id);
+  return result;
+}
