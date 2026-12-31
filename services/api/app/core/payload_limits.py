@@ -24,7 +24,12 @@ class PayloadLimits:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        maximum = _limit(scope["path"]) if scope["type"] == "http" and scope["method"] == "POST" else None
+        maximum = None
+        if scope["type"] == "http":
+            if scope["method"] == "POST":
+                maximum = _limit(scope["path"])
+            elif scope["method"] == "PATCH" and scope["path"].startswith("/api/workspace/members/"):
+                maximum = AUTH_BODY_LIMIT
         if maximum is None:
             await self.app(scope, receive, send)
             return

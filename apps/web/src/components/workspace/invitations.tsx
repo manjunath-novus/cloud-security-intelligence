@@ -14,7 +14,7 @@ const roleNames: Record<string, string> = {
   ADMIN: "Administrator", SECURITY_ANALYST: "Security analyst", VIEWER: "Viewer",
 };
 
-export function WorkspaceInvitations() {
+export function WorkspaceInvitations({ refreshKey = 0 }: { refreshKey?: number }) {
   const role = useWorkspaceRole();
   const [data, setData] = useState<InvitationPage>();
   const [page, setPage] = useState(1);
@@ -32,7 +32,7 @@ export function WorkspaceInvitations() {
       .then(result => { if (!controller.signal.aborted) setData(result); })
       .catch(err => { if (!controller.signal.aborted) setError(err.message); });
     return () => controller.abort();
-  }, [allowed, page, version]);
+  }, [allowed, page, version, refreshKey]);
 
   if (!allowed) return null;
 
@@ -81,20 +81,23 @@ export function WorkspaceInvitations() {
 
   return (
     <section className="mb-5 max-w-4xl rounded-2xl border bg-card p-5 space-y-4">
-      <h2 className="font-semibold">Workspace invitations</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Workspace invitations</h2>
+        <Button variant="outline" disabled={busy} onClick={() => { setError(""); setMessage(""); reload(); }}>Refresh invitations</Button>
+      </div>
       <form onSubmit={create} className="flex flex-wrap items-end gap-3 text-sm">
         <label className="grid min-w-40 flex-1 gap-2">Invited email
           <Input name="email" type="email" required autoComplete="off" />
         </label>
         <label className="grid gap-2">Role
-          <select name="role" className="h-9 rounded-md border bg-background px-2">
+          <select name="role" aria-label="Invitation role" className="h-9 rounded-md border bg-background px-2">
             <option value="VIEWER">Viewer</option>
             <option value="SECURITY_ANALYST">Security analyst</option>
             {role === "OWNER" && <option value="ADMIN">Administrator</option>}
           </select>
         </label>
         <label className="grid gap-2">Expires in
-          <select name="hours" defaultValue="48" className="h-9 rounded-md border bg-background px-2">
+          <select name="hours" aria-label="Invitation expiry" defaultValue="48" className="h-9 rounded-md border bg-background px-2">
             <option value="24">24 hours</option><option value="48">48 hours</option><option value="168">7 days</option>
           </select>
         </label>

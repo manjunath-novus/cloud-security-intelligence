@@ -180,3 +180,24 @@ def test_revoke_and_accept_race_is_atomic(client, workspace, db_session, race_re
     assert (row.acceptedAt is not None) != (row.revokedAt is not None)
     count = db_session.scalar(select(func.count()).select_from(OrganizationMembership))
     assert count == (2 if row.acceptedAt else 1)
+
+
+def test_concurrent_first_join_across_workspaces_uses_one_user(client, workspace, db_session, race_requests):
+    first = issue(client)
+    owner = db_session.scalar(select(User))
+    org = Organization(id="other", name="Other", slug="other")
+    db_session.add(org)
+    db_session.flush()
+    db_session.add(OrganizationMembership(id="other-owner", userId=owner.id,
+                                          organizationId=org.id, role=OrganizationRole.OWNER))
+    db_session.commit()
+    client.headers["X-Organization-Id"] = org.id
+    second = issue(client)
+    with TestClient(app) as a, TestClient(app) as b:
+        results = race_requests(lambda: accept(a, first), lambda: accept(b, second))
+    assert [r.status_code for r in results] == [200, 200]
+    assert db_session.scalar(select(func.count()).select_from(User).where(User.email == EMAIL)) == 1
+    user_id = db_session.scalar(select(User.id).where(User.email == EMAIL))
+    assert db_session.scalar(select(func.count()).select_from(OrganizationMembership).where(
+        OrganizationMembership.userId == user_id
+    )) == 2
