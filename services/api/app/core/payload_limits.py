@@ -10,7 +10,7 @@ MAX_SCAN_RESOURCES = 250
 
 def _limit(path: str) -> int | None:
     path = path.rstrip("/")
-    if path in {"/api/auth/login", "/api/bootstrap/initial-owner"}:
+    if path in {"/api/auth/login", "/api/bootstrap/initial-owner", "/api/auth/invitations/accept", "/api/workspace/invitations"}:
         return AUTH_BODY_LIMIT
     if path in {"/api/security/scan/evaluate", "/api/iam/risk/scan"} or path.startswith(
         ("/api/resources/discover/", "/api/security/scan/inventory/")

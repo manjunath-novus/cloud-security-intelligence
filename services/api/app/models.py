@@ -1,6 +1,6 @@
 import enum
 from datetime import datetime
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
@@ -100,6 +100,28 @@ class OrganizationMembership(Base):
 
     user: Mapped["User"] = relationship(back_populates="memberships")
     organization: Mapped["Organization"] = relationship(back_populates="memberships")
+
+
+class WorkspaceInvitation(Base):
+    # Deliberately separate from retired Prisma OrganizationInvitation records.
+    __tablename__ = "WorkspaceInvitation"
+    __table_args__ = (
+        Index("ix_invitation_org_email", "organizationId", "email"),
+        Index("ix_invitation_org_created", "organizationId", "createdAt", "id"),
+        CheckConstraint("role <> 'OWNER'", name="ck_invitation_no_owner"),
+        CheckConstraint('"acceptedAt" IS NULL OR "revokedAt" IS NULL', name="ck_invitation_terminal_state"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    organizationId: Mapped[str] = mapped_column(String, ForeignKey("Organization.id", ondelete="CASCADE"), nullable=False)
+    email: Mapped[str] = mapped_column(String, nullable=False)
+    role: Mapped[OrganizationRole] = mapped_column(Enum(OrganizationRole, name="OrganizationRole"), nullable=False)
+    tokenHash: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    issuedById: Mapped[str] = mapped_column(String, ForeignKey("User.id", ondelete="RESTRICT"), nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expiresAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    acceptedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revokedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Session(Base):

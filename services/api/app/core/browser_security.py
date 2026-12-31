@@ -11,7 +11,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 def is_auth_path(path: str) -> bool:
-    return path.startswith(("/api/auth/", "/api/bootstrap/"))
+    return path.startswith(("/api/auth/", "/api/bootstrap/", "/api/workspace/"))
 
 
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:

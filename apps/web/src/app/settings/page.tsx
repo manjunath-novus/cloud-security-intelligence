@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Monitor, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
+import { WorkspaceInvitations } from "@/components/workspace/invitations";
 import { apiRequest } from "@/lib/api";
 
 type Session = {
@@ -51,7 +52,8 @@ export default function SettingsPage() {
   }
 
   return (
-    <AppShell title="Settings" description="Personal account security">
+    <AppShell title="Settings" description="Workspace administration and personal account security">
+      <WorkspaceInvitations />
       <section className="max-w-4xl rounded-2xl border bg-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-semibold">Active sessions</h2>

@@ -121,3 +121,29 @@ def test_missing_revision_input_leaves_history_unchanged(sandbox, monkeypatch):
     with pytest.raises(migrate.MigrationError, match="9999_missing"), sandbox.begin_nested():
         migrate.upgrade(sandbox)
     assert sandbox.exec_driver_sql("SELECT count(*) FROM cloudsec_migrations").scalar_one() == len(steps)
+
+
+def test_invitation_migration_upgrades_versioned_schema_preserving_legacy(sandbox):
+    steps = list(migrate.revisions())
+    run = sandbox.exec_driver_sql
+    # Install precisely the previous revisions, then mimic the existing legacy invitation table.
+    for _, _, sql in steps[:2]:
+        run(sql, execution_options={"no_parameters": True})
+    run("""CREATE TABLE cloudsec_migrations (revision text PRIMARY KEY, checksum text NOT NULL,
+           applied_at timestamptz NOT NULL DEFAULT now())""")
+    for revision, checksum, _ in steps[:2]:
+        sandbox.execute(migrate.text("INSERT INTO cloudsec_migrations (revision, checksum) VALUES (:r, :c)"),
+                        {"r": revision, "c": checksum})
+    run("""CREATE TABLE _prisma_migrations (id text PRIMARY KEY);
+           CREATE TABLE "OrganizationInvitation" (id text PRIMARY KEY, token text);
+           INSERT INTO "OrganizationInvitation" VALUES ('old', 'retired');
+           INSERT INTO "Organization" (id,name,slug,status) VALUES ('o','Org','org','ACTIVE')""")
+    with sandbox.begin_nested() as rehearsal:
+        assert migrate.upgrade(sandbox) == ["0003_workspace_invitations"]
+        rehearsal.rollback()
+    assert run("SELECT to_regclass('\"WorkspaceInvitation\"')").scalar_one() is None
+    assert migrate.upgrade(sandbox) == ["0003_workspace_invitations"]
+    assert migrate.upgrade(sandbox) == []
+    assert run('SELECT id, token FROM "OrganizationInvitation"').one() == ("old", "retired")
+    assert run('SELECT count(*) FROM "WorkspaceInvitation"').scalar_one() == 0
+    assert run('SELECT id FROM "Organization"').scalar_one() == "o"
