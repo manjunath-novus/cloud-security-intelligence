@@ -2,18 +2,20 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timezone
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Request, APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import (
     TenantContext,
-    require_organization,
+    require_organization, get_current_user, require_organization_admin,
 )
 from app.core.database import get_db
 from app.core.rate_limit import require_scan_budget
+from app.core.config import settings
+from app.discovery.azure import AzureAdapter
 from app.discovery.base import DiscoveryError, Scope, collect
 from app.discovery.fixtures import FixtureAdapter
 from app.models import CloudAccount, CloudResource
@@ -124,9 +126,10 @@ def get_resource(
 
 @router.post("/discover/{account_id}")
 def discover_resources(
-    account_id: str,
+    account_id: str, request: Request,
     tenant: Annotated[TenantContext, Depends(require_scan_budget)],
     db: Annotated[Session, Depends(get_db)],
+    mode: Literal["simulated", "azure"] = "simulated",
 ) -> dict[str, Any]:
     org_id = tenant.organization.id
     account = db.scalar(
@@ -142,17 +145,33 @@ def discover_resources(
         raise HTTPException(409, "Choose an active account for discovery.")
 
     scope = Scope(account.id, org_id, account.provider, account.accountId)
-    adapter = FixtureAdapter()
+    adapter = AzureAdapter() if mode == "azure" else FixtureAdapter()
+    if mode == "azure":
+        # Do not hold a database transaction or row lock during network I/O.
+        db.rollback()
     try:
         observations = collect(adapter, scope)
     except DiscoveryError as exc:
         raise HTTPException(exc.status, str(exc)) from None
 
+    if mode == "azure":
+        user = get_current_user(db, request.cookies.get(settings.session_cookie_name))
+        require_organization_admin(require_organization(user, db, org_id))
+        account = db.scalar(select(CloudAccount).where(
+            CloudAccount.id == account_id, CloudAccount.organizationId == org_id,
+        ).with_for_update().execution_options(populate_existing=True))
+        if (not account or not account.isActive or
+                Scope(account.id, org_id, account.provider, account.accountId) != scope):
+            raise HTTPException(409, "Cloud account changed during discovery. Retry.")
     now = datetime.now(timezone.utc)
-    existing = {r.providerResourceId: r for r in db.scalars(select(CloudResource).where(
+    resource_key = func.lower(CloudResource.providerResourceId) if mode == "azure" else CloudResource.providerResourceId
+    matches = db.scalars(select(CloudResource).where(
         CloudResource.cloudAccountId == account.id,
-        CloudResource.providerResourceId.in_([row.providerResourceId for row in observations]),
-    ))}
+        resource_key.in_([row.providerResourceId for row in observations]),
+    )).all()
+    existing = {(r.providerResourceId.lower() if mode == "azure" else r.providerResourceId): r for r in matches}
+    if len(matches) != len(existing):
+        raise HTTPException(409, "Ambiguous provider IDs. Review the existing inventory.")
     if any(row.discoverySource.upper() != adapter.source for row in existing.values()):
         raise HTTPException(409, "Resource ID belongs to a different inventory source.")
     upserted = []

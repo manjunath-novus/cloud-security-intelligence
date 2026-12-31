@@ -140,6 +140,11 @@ def _evaluate(
     if len({r.providerResourceId for r in payload.resources}) != len(payload.resources):
         raise HTTPException(422, "Each provider resource ID may appear only once per scan.")
 
+    if not inventory and db.scalar(select(CloudResource.id).where(
+        CloudResource.cloudAccountId == account.id, CloudResource.discoverySource == "AZURE_ARM",
+        CloudResource.providerResourceId.in_([item.providerResourceId.lower() for item in payload.resources]),
+    ).limit(1)):
+        raise HTTPException(409, "Submitted data cannot replace an Azure observation.")
     detected_findings: list[dict[str, Any]] = []
     raw_risk_score = 0
 
@@ -263,6 +268,8 @@ def scan_inventory(
         raise HTTPException(409, "Inventory exceeds the scan batch limit. Submit smaller evaluation batches.")
     if not resources:
         raise HTTPException(409, "Discover resources in Resource Inventory before scanning.")
+    if any(r.discoverySource == "AZURE_ARM" for r in resources):
+        raise HTTPException(409, "Azure ARM inventory has no configuration evidence for these rules. No scan performed.")
     payload = EvaluateScanRequest(cloudAccountId=account_id, resources=[
         ResourceScanInput(
             providerResourceId=r.providerResourceId, name=r.name,

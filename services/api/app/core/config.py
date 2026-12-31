@@ -1,12 +1,38 @@
 import re
 from typing import Literal
+from uuid import UUID
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, SecretStr, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+class AzureScope(BaseModel, extra="forbid"):
+    organization_id: str = Field(min_length=1, max_length=150)
+    account_id: str = Field(min_length=1, max_length=150)
+    subscription_id: UUID
+    resource_group: str = Field(pattern=r"^[a-zA-Z0-9_().-]{1,90}$")
+
+    @field_validator("resource_group")
+    @classmethod
+    def group_name(cls, value: str) -> str:
+        if value.endswith("."):
+            raise ValueError("Resource group cannot end with a period")
+        return value
+
+
 class Settings(BaseSettings):
+    azure_inventory_enabled: bool = False
+    azure_inventory_scopes: list[AzureScope] = Field(default_factory=list, max_length=100)
+    azure_inventory_token: SecretStr = SecretStr("")
+
+    @field_validator("azure_inventory_scopes")
+    @classmethod
+    def unique_scopes(cls, values):
+        if len({(v.organization_id, v.account_id) for v in values}) != len(values):
+            raise ValueError("Configure only one resource group per workspace account")
+        return values
+
     app_name: str = "Cloud Security Intelligence API"
     app_version: str = "2.0.0"
     environment: Literal["development", "test", "production"] = "development"

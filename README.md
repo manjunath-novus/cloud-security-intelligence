@@ -14,13 +14,13 @@ A multi-tenant cloud security engineering project built with FastAPI, PostgreSQL
 | Dashboard | Workspace totals, pending IAM approvals and the five highest-priority unresolved findings at `/dashboard` |
 | Identity and access | Initial owner bootstrap, hashed session tokens, HttpOnly cookies and organization-scoped roles |
 | Cloud accounts | Register, list, deactivate and reactivate Azure, AWS and GCP account records |
-| Resource inventory | Simulated discovery with resource upserts and tenant-scoped queries |
+| Resource inventory | Simulated inventory and opt-in read-only Azure resource group discovery |
 | CSPM | Four Azure configuration checks, weighted risk scoring and persisted findings |
 | IAM | Missing MFA, stale service principals, broad privileged roles and wildcard permission checks |
 | Remediation | Approval/rejection and verification status tracking |
 | Audit | Finding acknowledgement, resolution and recorded lifecycle events |
 
-**Project scope:** Account registration and resource discovery are demonstrations, with synthetic or user-submitted metadata. No live Azure, AWS or GCP discovery or infrastructure modification is currently implemented. Remediation verification records a workflow decision. It does not perform an independent live-cloud validation.
+**Project scope:** Registration alone grants no cloud access. Azure inventory is opt-in and read-only. AWS and GCP discovery is simulated. Configuration checks use demo or submitted evidence. Remediation verification records a workflow decision. It does not perform an independent live-cloud validation.
 
 ## Application screenshots
 
@@ -324,7 +324,7 @@ The PostgreSQL suite also exercises installation, adoption, rollback and migrati
 ## Limitations and roadmap
 
 - Extract detection and persistence logic from route handlers.
-- Add a read-only Azure discovery integration.
+- Add evidence collection for Azure configuration checks.
 - Integrate advisory context into security findings where the resource or product can be reliably matched.
 
 ## Threat intelligence
@@ -342,3 +342,38 @@ Fixture data is SIMULATED. New explicit evaluation inputs are SUBMITTED. Existin
 FASTAPI_CSPM_SCANNER labels remain unchanged. Submitted inputs cannot overwrite a different
 source. Scan saved resources through the inventory endpoint instead. Source labels describe the
 inventory row and do not certify the freshness of historical findings.
+
+### Optional Azure resource group inventory
+
+Default requests remain simulated. Use a dedicated active Azure account with its subscription UUID
+as the external account ID. Obtain the internal account and organization IDs from the authenticated
+cloud accounts response. Configure the API with the following environment values, substituting
+real IDs only in your private environment.
+
+```dotenv
+AZURE_INVENTORY_ENABLED=true
+AZURE_INVENTORY_SCOPES=[{"organization_id":"internal-workspace-id","account_id":"internal-account-id","subscription_id":"11111111-1111-4111-8111-111111111111","resource_group":"rg-demo"}]
+```
+
+Inject a short-lived ARM bearer token as AZURE_INVENTORY_TOKEN in the API process. Use an
+authorized identity with Reader access only to approved groups. One token serves these bindings
+per process. Rotate it and restart the API on expiry. There is no automatic refresh. Never put
+credentials in client settings, source control, URLs, screenshots or log output. Use separate
+deployments where workspaces require separate credentials. Leave HTTP debug logging off.
+
+Select the bound account in Resource Inventory and confirm **Read Azure inventory**.
+The owner/admin API operation is POST /api/resources/discover/{account_id}?mode=azure.
+The server checks workspace, internal account, subscription and provider before making any call.
+A missing token, rejected permission, bad page or timeout aborts the import without a demo fallback.
+The integration uses only the public Azure [resource group list API](https://learn.microsoft.com/en-us/rest/api/resources/resources/list-by-resource-group?view=rest-resources-2021-04-01).
+Continuation URLs must match the same HTTPS host and path. Redirects are disabled.
+The client checks a 30-second budget between reads, with 3-second connection and 5-second
+I/O timeouts. Each uncompressed page is limited to 1 MiB. One group per account is supported.
+Group names support the ASCII subset of Azure's naming rules.
+
+AZURE_ARM rows store resource ID, name, type, location and resource group. Tags, identities
+and provider properties are discarded. Historical rows remain when absent from a later response.
+Use a fresh account for a different scope. Inventory scans of accounts containing ARM rows
+return 409 because identity metadata cannot substantiate configuration checks. This also applies
+to mixed inventory. The explicit evaluation API still accepts separate submitted resources.
+The integration is tested with mocked ARM responses. Live subscription verification is pending.

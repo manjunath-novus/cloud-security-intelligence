@@ -517,7 +517,7 @@ export default function SecurityFindingsPage() {
               </h1>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/20 bg-amber-500/5 px-2.5 py-1 text-[11px] font-medium text-amber-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                Development data
+                Stored evidence
               </span>
             </div>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
@@ -555,7 +555,7 @@ export default function SecurityFindingsPage() {
             <p className="text-sm font-medium">Detection engine status</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
               {scanHint || "Ready to evaluate saved Azure inventory."} Scans use stored metadata
-              and never change cloud resources.
+              and never change cloud resources. Azure ARM inventory has no configuration evidence.
             </p>
           </div>
         </div>
