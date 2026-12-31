@@ -253,6 +253,20 @@ The tenant header scopes issue, list and revoke requests. Invitation acceptance 
 | DELETE | /api/workspace/invitations/{invitation_id} | Owner/admin, restricted roles |
 | POST | /api/auth/invitations/accept | Valid token + invited email + password |
 
+## Workspace member management
+
+Open **Settings → Workspace members** as an owner or administrator. Owners can change roles (including promoting an active member to owner), or remove members. Administrators can only change analysts/viewers between those two roles or remove them; they cannot manage owners or other administrators. Analysts and viewers cannot list members or mutate roles. All operations target an organization-scoped membership ID, not a global user ID.
+
+The API rechecks the actor's current permission after locking the workspace row. Competing ownership changes serialize in PostgreSQL and cannot demote or remove the last active owner, even if another owner is disabled. An owner may leave or demote themselves only while another active owner remains. Removal deletes only the selected membership; the account, session and other workspace memberships stay intact. Subsequent requests recheck membership/role and fail with 403 when unauthorized; requests that already passed authorization may finish. Revoke global sessions separately in Active sessions.
+
+When a member loses invitation privileges, their outstanding unexpired invitations that exceed the new role are revoked in the same transaction. Re-promoting them does not reactivate revoked credentials.
+
+| Method | Endpoint | Access |
+|---|---|---|
+| GET | /api/workspace/members | Owner/admin, paginated |
+| PATCH | /api/workspace/members/{membership_id} | Role hierarchy, body `{"role":"VIEWER"}` |
+| DELETE | /api/workspace/members/{membership_id} | Role hierarchy, last-owner protection |
+
 ## Rate limits and request sizing
 
 Login, invitation acceptance, first-owner setup, resource discovery, CSPM evaluation/inventory scans and IAM scan submissions use atomic Redis fixed-window quotas shared by API workers. Redis is required for these operations in both development and production.
@@ -270,7 +284,7 @@ Set `REDIS_URL=redis://127.0.0.1:6379/0` (or the actual host port) and the same 
 
 HTTP 429 includes `Retry-After` in seconds. Redis errors return HTTP 503 with `Retry-After: 5` for protected operations (no unthrottled fallback); existing sessions can still read the dashboard and sign out. Check Redis separately from the database-only readiness endpoint. Install updated Python dependencies from `services/api/requirements.lock` before starting the API.
 
-Authentication and invitation issue bodies are limited to 16 KiB and scan/discovery bodies to 1 MiB (HTTP 413). CSPM submissions accept at most 250 resources; inventory scans larger than 250 return 409 instead of silently scanning a partial inventory. Submit smaller explicit evaluation batches. IAM requests accept at most 100 identities, 100 assignments per identity and 100 permissions per assignment, with each permission limited to 1,024 characters. Oversized lists are rejected with HTTP 422.
+Authentication, invitation issue and membership role-change bodies are limited to 16 KiB and scan/discovery bodies to 1 MiB (HTTP 413). CSPM submissions accept at most 250 resources; inventory scans larger than 250 return 409 instead of silently scanning a partial inventory. Submit smaller explicit evaluation batches. IAM requests accept at most 100 identities, 100 assignments per identity and 100 permissions per assignment, with each permission limited to 1,024 characters. Oversized lists are rejected with HTTP 422.
 
 ## Operational checks
 

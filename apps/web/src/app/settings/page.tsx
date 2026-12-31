@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Monitor, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
+import { WorkspaceMembers } from "@/components/workspace/members";
 import { WorkspaceInvitations } from "@/components/workspace/invitations";
 import { apiRequest } from "@/lib/api";
 
@@ -17,6 +18,7 @@ export default function SettingsPage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  const [invitationVersion, setInvitationVersion] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -53,7 +55,8 @@ export default function SettingsPage() {
 
   return (
     <AppShell title="Settings" description="Workspace administration and personal account security">
-      <WorkspaceInvitations />
+      <WorkspaceInvitations refreshKey={invitationVersion} />
+      <WorkspaceMembers onChanged={() => setInvitationVersion(v => v + 1)} />
       <section className="max-w-4xl rounded-2xl border bg-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-semibold">Active sessions</h2>
