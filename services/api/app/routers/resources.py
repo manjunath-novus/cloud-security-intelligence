@@ -13,6 +13,7 @@ from app.core.security import (
     require_organization, get_current_user, require_organization_admin,
 )
 from app.core.database import get_db
+from app.reconciliation import utc
 from app.core.rate_limit import require_scan_budget
 from app.core.config import settings
 from app.discovery.azure import AzureAdapter
@@ -35,6 +36,8 @@ def _serialize_resource(resource: CloudResource, account: CloudAccount | None = 
         "region": resource.region,
         "discoverySource": resource.discoverySource.upper(),
         "metadata": resource.metadata_,
+        "observedAt": utc(resource.observedAt).isoformat() if resource.observedAt else None,
+        "lastEvaluation": resource.lastEvaluation,
         "createdAt": resource.createdAt.isoformat() if getattr(resource, "createdAt", None) else None,
         "updatedAt": resource.updatedAt.isoformat() if getattr(resource, "updatedAt", None) else None,
     }
@@ -187,6 +190,7 @@ def discover_resources(
         row.region = item.region
         row.metadata_ = item.metadataJson.model_dump(exclude_none=True)
         row.updatedAt = now
+        row.observedAt = now
         upserted.append(row)
 
     db.flush()

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 from app.cspm import evaluate
+from app.reconciliation import can_reconcile, resolve_pass, utc
 from app.core.database import get_db
 from app.core.rate_limit import require_scan_budget
 from app.core.payload_limits import MAX_SCAN_RESOURCES
@@ -121,18 +122,36 @@ def _evaluate(
             resource_row.region = item.region
             resource_row.metadata_ = item.metadata
 
-        for rule_hit in evaluate(item.resourceType, item.metadata):
-            outcomes.append({"resourceId": resource_row.id, "ruleId": rule_hit["ruleId"],
-                             "outcome": rule_hit["outcome"], "evidence": rule_hit["evidence"]})
-            if rule_hit["outcome"] != "FAIL":
+        now = datetime.now(timezone.utc)
+        if not inventory and resource_row.discoverySource.upper() != "SIMULATED":
+            resource_row.observedAt = now
+        observed = resource_row.observedAt
+        trusted = can_reconcile(resource_row, inventory, now)
+        rules = evaluate(item.resourceType, item.metadata)
+        results = [{key: hit[key] for key in ("ruleId", "outcome", "evidence")} for hit in rules]
+        resource_row.lastEvaluation = {
+            "source": resource_row.discoverySource,
+            "observedAt": utc(observed).isoformat() if observed else None,
+            "evaluatedAt": now.isoformat(), "results": results,
+        }
+        outcomes.extend({"resourceId": resource_row.id, **result} for result in results)
+        for rule_hit in rules:
+            outcome = rule_hit["outcome"]
+            if outcome == "UNKNOWN" or (outcome == "PASS" and not trusted):
                 continue
-            raw_risk_score += SEVERITY_WEIGHTS[rule_hit["severity"]]
             existing_finding = db.scalar(
                 select(SecurityFinding).where(
                     SecurityFinding.cloudResourceId == resource_row.id,
                     SecurityFinding.ruleId == rule_hit["ruleId"],
                 ).with_for_update()
             )
+            if outcome == "PASS":
+                if existing_finding:
+                    event = resolve_pass(existing_finding, observed, now, tenant.user.id)
+                    if event:
+                        db.add(event)
+                continue
+            raw_risk_score += SEVERITY_WEIGHTS[rule_hit["severity"]]
             if not existing_finding:
                 existing_finding = SecurityFinding(
                     id=secrets.token_hex(16),
@@ -141,7 +160,7 @@ def _evaluate(
                     title=rule_hit["title"],
                     description=rule_hit["description"],
                     severity=rule_hit["severity"],
-                    status=FindingStatus.OPEN,
+                    status=FindingStatus.OPEN, firstDetectedAt=now, lastDetectedAt=now,
                     evidence=rule_hit["evidence"],
                     remediation=rule_hit["remediation"],
                 )

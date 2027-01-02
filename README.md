@@ -390,3 +390,23 @@ The latter two use explicit boolean `supportsHttpsTrafficOnly` and
 `allowSharedKeyAccess` observations. The network check evaluates one normalized
 source and port list, without inferring effective connectivity. ARM inventory
 still supplies identities only. The simulated scan retains four findings.
+
+### Evidence and finding reconciliation
+
+Back up PostgreSQL and rehearse on a restored copy before running
+`python -m app.migrate` with the API stopped. Revision `0004_resource_evidence`
+adds two nullable columns to CloudResource. Existing rows start with unknown
+freshness. No historical observation dates are inferred.
+
+Resource responses include `observedAt` (server collection or submission time)
+and `lastEvaluation` (source, observation time, evaluation time and latest rule
+results). Compare both observation times after rediscovery. Rescanning stored
+inventory does not refresh its observation time. Finding evidence retains the
+last failure, while resource results describe the latest evaluation.
+
+Only a complete simulated inventory scan may automatically resolve a demo
+finding. It requires an explicit PASS for that resource and rule, observed after
+the last detection and within 15 minutes. Submitted data, legacy observations,
+unobserved resources, missing evidence and identity-only ARM discovery cannot
+clear a finding. No live configuration source currently qualifies. A later
+failure reopens the same finding. Both transitions append audit events.

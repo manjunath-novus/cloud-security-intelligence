@@ -139,10 +139,10 @@ def test_invitation_migration_upgrades_versioned_schema_preserving_legacy(sandbo
            INSERT INTO "OrganizationInvitation" VALUES ('old', 'retired');
            INSERT INTO "Organization" (id,name,slug,status) VALUES ('o','Org','org','ACTIVE')""")
     with sandbox.begin_nested() as rehearsal:
-        assert migrate.upgrade(sandbox) == ["0003_workspace_invitations"]
+        assert migrate.upgrade(sandbox) == [step[0] for step in steps[2:]]
         rehearsal.rollback()
     assert run("SELECT to_regclass('\"WorkspaceInvitation\"')").scalar_one() is None
-    assert migrate.upgrade(sandbox) == ["0003_workspace_invitations"]
+    assert migrate.upgrade(sandbox) == [step[0] for step in steps[2:]]
     assert migrate.upgrade(sandbox) == []
     assert run('SELECT id, token FROM "OrganizationInvitation"').one() == ("old", "retired")
     assert run('SELECT count(*) FROM "WorkspaceInvitation"').scalar_one() == 0
