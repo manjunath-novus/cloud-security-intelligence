@@ -21,6 +21,8 @@ class Metadata(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     publicAccess: bool | None = None
     allowBlobPublicAccess: bool | None = None
+    supportsHttpsTrafficOnly: bool | None = None
+    allowSharedKeyAccess: bool | None = None
     encryptionEnabled: bool | None = None
     purgeProtectionEnabled: bool | None = None
     openInboundPorts: list[int] | None = Field(None, max_length=64)

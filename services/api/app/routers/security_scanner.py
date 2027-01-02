@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
+from app.cspm import evaluate
 from app.core.database import get_db
 from app.core.rate_limit import require_scan_budget
 from app.core.payload_limits import MAX_SCAN_RESOURCES
@@ -44,73 +45,6 @@ class EvaluateScanRequest(BaseModel):
     resources: list[ResourceScanInput] = Field(min_length=1, max_length=MAX_SCAN_RESOURCES)
 
 
-def evaluate_azure_cspm_rules(resource: ResourceScanInput) -> list[dict[str, Any]]:
-    findings: list[dict[str, Any]] = []
-    rtype = resource.resourceType.lower()
-    meta = resource.metadata
-
-    # Rule 1: Publicly accessible Azure Storage Account / Blob Container
-    if "storageaccount" in rtype and meta.get("allowBlobPublicAccess") is True:
-        findings.append(
-            {
-                "ruleId": "AZ-STORAGE-001",
-                "title": "Public Blob Access Enabled on Storage Account",
-                "description": f"Storage account '{resource.name}' permits anonymous public read access to blobs.",
-                "severity": SecuritySeverity.CRITICAL,
-                "evidence": {"allowBlobPublicAccess": True},
-                "remediation": "Set allowBlobPublicAccess=false and restrict network access via private endpoints.",
-            }
-        )
-
-    # Rule 2: Unencrypted Managed Disk
-    if "disk" in rtype and meta.get("encryptionEnabled") is False:
-        findings.append(
-            {
-                "ruleId": "AZ-DISK-001",
-                "title": "Managed Disk Encryption Disabled",
-                "description": f"Managed disk '{resource.name}' does not have server-side or CMK encryption enabled.",
-                "severity": SecuritySeverity.HIGH,
-                "evidence": {"encryptionEnabled": False},
-                "remediation": "Enable Azure Disk Encryption (ADE) or platform-managed SSE encryption.",
-            }
-        )
-
-    # Rule 3: Network Security Group exposing SSH (22) or RDP (3389) to 0.0.0.0/0
-    if "networksecuritygroup" in rtype:
-        open_ports = [
-            port for port in meta.get("openInboundPorts", []) if port in (22, 3389)
-        ]
-        if open_ports and meta.get("sourceAddressPrefix") in ("*", "0.0.0.0/0", "Internet"):
-            findings.append(
-                {
-                    "ruleId": "AZ-NSG-001",
-                    "title": "Management Ports Exposed to Internet",
-                    "description": f"NSG '{resource.name}' exposes ports {open_ports} to {meta.get('sourceAddressPrefix')}.",
-                    "severity": SecuritySeverity.CRITICAL,
-                    "evidence": {
-                        "openInboundPorts": open_ports,
-                        "sourceAddressPrefix": meta.get("sourceAddressPrefix"),
-                    },
-                    "remediation": "Restrict inbound management traffic to Bastion or corporate VPN CIDR blocks.",
-                }
-            )
-
-    # Rule 4: Key Vault without Soft Delete or Purge Protection
-    if "vault" in rtype and meta.get("purgeProtectionEnabled") is False:
-        findings.append(
-            {
-                "ruleId": "AZ-KV-001",
-                "title": "Key Vault Purge Protection Disabled",
-                "description": f"Key Vault '{resource.name}' lacks purge protection against permanent secret deletion.",
-                "severity": SecuritySeverity.MEDIUM,
-                "evidence": {"purgeProtectionEnabled": False},
-                "remediation": "Enable soft-delete and purge protection on the Azure Key Vault.",
-            }
-        )
-
-    return findings
-
-
 def _scan_account(db: DbSession, account_id: str, organization_id: str) -> CloudAccount:
     # Discovery and both scan entry points serialize writes per account on PostgreSQL.
     account = db.scalar(select(CloudAccount).where(
@@ -146,6 +80,7 @@ def _evaluate(
     ).limit(1)):
         raise HTTPException(409, "Submitted data cannot replace an Azure observation.")
     detected_findings: list[dict[str, Any]] = []
+    outcomes = []
     raw_risk_score = 0
 
     for item in payload.resources:
@@ -186,7 +121,11 @@ def _evaluate(
             resource_row.region = item.region
             resource_row.metadata_ = item.metadata
 
-        for rule_hit in evaluate_azure_cspm_rules(item):
+        for rule_hit in evaluate(item.resourceType, item.metadata):
+            outcomes.append({"resourceId": resource_row.id, "ruleId": rule_hit["ruleId"],
+                             "outcome": rule_hit["outcome"], "evidence": rule_hit["evidence"]})
+            if rule_hit["outcome"] != "FAIL":
+                continue
             raw_risk_score += SEVERITY_WEIGHTS[rule_hit["severity"]]
             existing_finding = db.scalar(
                 select(SecurityFinding).where(
@@ -246,6 +185,7 @@ def _evaluate(
 
     return {
         "cloudAccountId": account.id,
+        "outcomes": outcomes,
         "resourcesEvaluated": len(payload.resources),
         "findingsDetected": len(detected_findings),
         "riskScore": capped_score,
