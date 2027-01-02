@@ -377,3 +377,16 @@ Use a fresh account for a different scope. Inventory scans of accounts containin
 return 409 because identity metadata cannot substantiate configuration checks. This also applies
 to mixed inventory. The explicit evaluation API still accepts separate submitted resources.
 The integration is tested with mocked ARM responses. Live subscription verification is pending.
+
+### Azure rule coverage
+
+Both scan endpoints return per-resource `outcomes`. Only FAIL contributes to the
+scan score. UNKNOWN means required fields are absent or malformed. Unsupported
+types produce no outcomes. A low score alone does not establish coverage.
+
+The six controls in `services/api/app/cspm.py` cover blob access, disk encryption,
+internet-wide SSH/RDP, vault purge protection, storage transport and shared keys.
+The latter two use explicit boolean `supportsHttpsTrafficOnly` and
+`allowSharedKeyAccess` observations. The network check evaluates one normalized
+source and port list, without inferring effective connectivity. ARM inventory
+still supplies identities only. The simulated scan retains four findings.
